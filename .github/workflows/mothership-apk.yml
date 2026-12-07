@@ -117,6 +117,7 @@ jobs:
           set -euo pipefail
           raw=$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}')
           name="${raw%%+*}"
+          build_num=$(python3 tooling/build_number.py)
           short_sha="${GITHUB_SHA::7}"
           suffix="${{ inputs.tag_suffix }}"
           if [ -n "$suffix" ]; then
@@ -125,6 +126,7 @@ jobs:
             tag="v${name}-mothership-${short_sha}"
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "build_num=$build_num" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Install Android NDK 28.2.13676358
@@ -149,20 +151,58 @@ jobs:
           key: gradle-v1-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-v1-
 
-      - name: Build arm64 release APK (side-by-side package, without proprietary companion pack)
-        run: bash tooling/build-apk.sh --side --no-companion --no-star --build-name "${{ steps.ver.outputs.name }}"
+      - name: Build arm64 release APK (Dsh-Walke side-by-side, self-hosted update feed)
+        run: |
+          bash tooling/build-apk.sh --side --no-companion --no-star \
+            --build-name "${{ steps.ver.outputs.name }}" \
+            --build-number "${{ steps.ver.outputs.build_num }}" \
+            -- \
+            --dart-define=DSH_UPDATE_MIRROR= \
+            --dart-define=DSH_UPDATE_FEED=https://github.com/walke2019/dsh-Go/releases/latest/download/update.json
 
-      - name: Prepare release assets
+      - name: Prepare release assets and update.json
         id: assets
         run: |
           set -euo pipefail
           out=app/build/app/outputs/flutter-apk
-          apk_name="dsh-go-${{ steps.ver.outputs.name }}-mothership-arm64.apk"
+          apk_name="Dsh-Walke-${{ steps.ver.outputs.name }}-arm64.apk"
           cp "$out/app-arm64-release.apk" "$out/$apk_name"
+          sha=$(sha256sum "$out/$apk_name" | awk '{print $1}')
+          size=$(stat -c%s "$out/$apk_name")
           (cd "$out" && sha256sum "$apk_name" > SHA256SUMS.txt)
+          tag="${{ steps.ver.outputs.tag }}"
+          ver_full="${{ steps.ver.outputs.name }}+${{ steps.ver.outputs.build_num }}"
+          apk_url="https://github.com/walke2019/dsh-Go/releases/download/${tag}/${apk_name}"
+          page_url="https://github.com/walke2019/dsh-Go/releases/tag/${tag}"
+          published_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          python3 - "$out/update.json" "$ver_full" "$tag" "$apk_name" "$apk_url" "$size" "$sha" "$page_url" "$published_at" <<'PY'
+          import json, sys
+          dest, version, tag, name, url, size, sha, page, published = sys.argv[1:10]
+          manifest = {
+              "schema": 1,
+              "version": version,
+              "tag": tag,
+              "title": f"Dsh-Walke {tag}",
+              "publishedAt": published,
+              "notes": "Automated Dsh-Walke arm64 build with AIWUK Mothership Hub support (synced with upstream ccch1mneyyy/dsh-Go).",
+              "page": page,
+              "assets": {
+                  "arm64": {
+                      "name": name,
+                      "url": url,
+                      "size": int(size),
+                      "sha256": sha,
+                  }
+              },
+          }
+          with open(dest, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          PY
           echo "apk_path=$out/$apk_name" >> "$GITHUB_OUTPUT"
           echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
           echo "sums_path=$out/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=$out/update.json" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -171,6 +211,7 @@ jobs:
           path: |
             ${{ steps.assets.outputs.apk_path }}
             ${{ steps.assets.outputs.sums_path }}
+            ${{ steps.assets.outputs.manifest_path }}
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -182,12 +223,14 @@ jobs:
           gh release create "$tag" \
             "${{ steps.assets.outputs.apk_path }}" \
             "${{ steps.assets.outputs.sums_path }}" \
-            --title "dsh-Go Mothership $tag" \
-            --notes "Automated arm64 APK build with AIWUK Mothership Hub support (synced with upstream \`ccch1mneyyy/dsh-Go\`)." \
+            "${{ steps.assets.outputs.manifest_path }}" \
+            --title "Dsh-Walke $tag" \
+            --notes "Automated Dsh-Walke arm64 APK build with AIWUK Mothership Hub support and in-app updates (synced with upstream \`ccch1mneyyy/dsh-Go\`)." \
             --latest || \
           gh release upload "$tag" \
             "${{ steps.assets.outputs.apk_path }}" \
             "${{ steps.assets.outputs.sums_path }}" \
+            "${{ steps.assets.outputs.manifest_path }}" \
             --clobber
 
       - name: Cleanup keystore
