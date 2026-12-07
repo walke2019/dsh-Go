@@ -137,6 +137,8 @@ jobs:
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Build arm64 release APK (without proprietary companion pack)
         run: bash tooling/build-apk.sh --no-companion --no-star --build-name "${{ steps.ver.outputs.name }}"
