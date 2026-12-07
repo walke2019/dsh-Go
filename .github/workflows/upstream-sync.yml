@@ -1,0 +1,76 @@
+name: Sync Upstream dsh-Go
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: mothership
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync upstream main and merge into mothership
+        id: sync
+        run: |
+          set -euo pipefail
+          git config user.name "walke2019"
+          git config user.email "walke2009@gmail.com"
+
+          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
+          git fetch upstream main --tags
+
+          before_main=$(git rev-parse origin/main)
+          upstream_main=$(git rev-parse upstream/main)
+
+          if [ "$before_main" = "$upstream_main" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream main is already up to date ($upstream_main)."
+            exit 0
+          fi
+
+          git checkout -B main upstream/main
+          git push origin main
+
+          git checkout mothership
+          if git merge --no-edit main; then
+            git push origin mothership
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=$upstream_main" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort || true
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger Mothership APK build
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run mothership-apk.yml --ref mothership
+
+      - name: Open conflict issue when auto-merge fails
+        if: steps.sync.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Upstream sync conflict on $(date -u +%Y-%m-%d)" \
+            --body "Automatic merge of \`ccch1mneyyy/dsh-Go@main\` into \`mothership\` had conflicts. Please rebase/merge locally and push \`mothership\`."

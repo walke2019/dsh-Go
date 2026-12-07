@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/l10n.dart';
 import '../remote/link_status.dart';
+import '../remote/mothership/hybrid_relay_backend.dart';
 import '../remote/relay/dsh_remote_backend.dart';
 import 'android_features.dart';
 import 'app_info.dart';
@@ -498,6 +499,29 @@ class _RelayServerActions {
       ref.invalidate(relayAccountProvider);
     }
   }
+
+  Future<void> verifyMothershipTotp({
+    required String server,
+    required String challenge,
+    required String code,
+  }) async {
+    ref.read(readListCredentialEpochProvider.notifier).advance();
+    final origin = DshRemoteRelayBackend.normalizeServer(server);
+    final selection = origin == defaultRelayServer ? null : origin;
+    final operation = ++_operation;
+    await ref.read(relayServerProvider.notifier)._set(selection);
+    if (!_owns(operation, selection)) {
+      throw HostLinkError(HostLinkErrorKind.other, appL10n.remoteSignInCancelled);
+    }
+    final backend = ref.read(relayBackendProvider);
+    if (backend is! HybridRelayBackend) {
+      throw HostLinkError(HostLinkErrorKind.unavailable, appL10n.remoteErrSignIn);
+    }
+    await backend.verifyMothershipTotp(challenge, code);
+    if (_owns(operation, selection) && identical(backend, ref.read(relayBackendProvider))) {
+      ref.invalidate(relayAccountProvider);
+    }
+  }
 }
 
 const defaultRelayServer = 'https://dsh.r2049.cn';
@@ -508,9 +532,11 @@ final relayServerProvider = NotifierProvider<RelayServerController, String?>(Rel
 /// override with a fake; [UnavailableRelayBackend] turns the native relay off.
 final relayBackendProvider = Provider<RelayBackend>((ref) {
   final history = ref.read(remoteCompactHistoryProvider.notifier);
-  final backend = DshRemoteRelayBackend(
-    secrets: ref.watch(secretStoreProvider),
-    serverUrl: ref.watch(relayServerProvider),
+  final secrets = ref.watch(secretStoreProvider);
+  final serverUrl = ref.watch(relayServerProvider);
+  final dshRemote = DshRemoteRelayBackend(
+    secrets: secrets,
+    serverUrl: serverUrl,
     clientVersion: AppInfo.version.split('+').first,
     // flutter_webrtc has no HarmonyOS implementation: straight to the relay,
     // not two handshakes that fail on the way there.
@@ -522,13 +548,14 @@ final relayBackendProvider = Provider<RelayBackend>((ref) {
   );
   ref.listen<bool>(
     remoteCompactHistoryProvider,
-    (_, enabled) => backend.compactHistory = enabled,
+    (_, enabled) => dshRemote.compactHistory = enabled,
     fireImmediately: true,
   );
   // The old default-off preference no longer controls automatic transport selection.
   unawaited(
     SharedPreferences.getInstance().then((prefs) => prefs.remove('remote_direct_p2p')).catchError((_) => false),
   );
+  final backend = HybridRelayBackend(dshRemote: dshRemote, secrets: secrets, customServerUrl: serverUrl);
   ref.onDispose(() => unawaited(backend.close()));
   return backend;
 });

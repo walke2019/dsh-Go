@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../remote/mothership/mothership_relay_backend.dart';
 import '../../state/hosts_state.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
@@ -31,6 +32,8 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
   late final _server = TextEditingController(text: widget.initialServer ?? ref.read(relayServerProvider) ?? '');
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _totpCode = TextEditingController();
+  String? _totpChallenge;
   bool _busy = false;
   String? _error;
 
@@ -39,12 +42,37 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
     _server.dispose();
     _email.dispose();
     _password.dispose();
+    _totpCode.dispose();
     super.dispose();
   }
 
   Future<void> _login({bool withPassword = true}) async {
     if (_busy) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_totpChallenge != null && withPassword) {
+      final code = _totpCode.text.trim();
+      if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+        setState(() => _error = '请输入 6 位动态验证码 / Enter 6-digit TOTP code');
+        return;
+      }
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      try {
+        await ref
+            .read(relayServerProvider.notifier)
+            .verifyMothershipTotp(server: _server.text, challenge: _totpChallenge!, code: code);
+        if (mounted) Navigator.of(context).pop(true);
+      } on HostLinkError catch (e) {
+        if (mounted) setState(() => _error = e.message);
+      } catch (_) {
+        if (mounted) setState(() => _error = context.l10n.remoteErrSignIn);
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     if (withPassword && (_server.text.trim().isEmpty || _email.text.trim().isEmpty || _password.text.isEmpty)) {
       setState(() => _error = context.l10n.remoteRelayLoginRequired);
       return;
@@ -61,6 +89,13 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
         await server.useServer(_server.text);
       }
       if (mounted) Navigator.of(context).pop(withPassword);
+    } on MothershipTotpException catch (e) {
+      if (mounted) {
+        setState(() {
+          _totpChallenge = e.challenge;
+          _error = null;
+        });
+      }
     } on HostLinkError catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -129,6 +164,20 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
                       onSubmitted: (_) => _login(),
                       decoration: InputDecoration(labelText: l10n.remotePassword),
                     ),
+                    if (_totpChallenge != null)
+                      TextField(
+                        controller: _totpCode,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        autocorrect: false,
+                        autofocus: true,
+                        onSubmitted: (_) => _login(),
+                        style: AppType.mono(size: 16, color: theme.colorScheme.onSurface, height: 1.4),
+                        decoration: const InputDecoration(
+                          labelText: '2FA 验证码 (TOTP)',
+                          hintText: '6 位数字',
+                        ),
+                      ),
                     if (_error case final e?) Text(e, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
                     FilledButton(
                       onPressed: _busy ? null : _login,

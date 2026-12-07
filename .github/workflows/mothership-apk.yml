@@ -1,0 +1,173 @@
+name: Build Mothership APK
+
+on:
+  push:
+    branches: [mothership]
+    paths:
+      - 'app/**'
+      - 'packages/**'
+      - 'runtime/**'
+      - 'tooling/**'
+      - '.github/workflows/mothership-apk.yml'
+  workflow_dispatch:
+    inputs:
+      tag_suffix:
+        description: Optional release tag suffix (defaults to short SHA)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mothership-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.7
+  NODE_VERSION: 24.22.1
+  TZ: Asia/Shanghai
+  GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=768m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Checkout mothership branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install Dart dependencies and analyze app
+        run: |
+          set -euo pipefail
+          cd app
+          flutter pub get
+          flutter analyze lib/remote/mothership lib/state/hosts_state.dart lib/ui/remote/relay_login_sheet.dart
+
+      - name: Cache runtime downloads
+        uses: actions/cache@v4
+        with:
+          path: runtime/.cache
+          key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: runtime-downloads-v1-
+
+      - name: Build arm64 runtime
+        run: bash runtime/build-runtime.sh arm64-v8a
+
+      - name: Configure Android signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/mothership-release.jks"
+          umask 077
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$store"
+            s_pass="${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
+            k_alias="${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
+            k_pass="${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
+            echo "Using persistent signing keystore ($k_alias)"
+          else
+            s_pass="mothership-ephemeral-pass"
+            k_alias="mothership"
+            k_pass="mothership-ephemeral-pass"
+            keytool -genkeypair -v \
+              -keystore "$store" \
+              -storepass "$s_pass" \
+              -keypass "$k_pass" \
+              -alias "$k_alias" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=AIWUK Mothership, O=AIWUK, C=CN"
+            echo "WARNING: ANDROID_KEYSTORE_BASE64 secret not set; using ephemeral key (set secret for seamless overwrite upgrades)."
+          fi
+          cat > app/android/key.properties <<EOF
+          storeFile=$store
+          storePassword=$s_pass
+          keyAlias=$k_alias
+          keyPassword=$k_pass
+          EOF
+          umask 022
+
+      - name: Read app version
+        id: ver
+        run: |
+          set -euo pipefail
+          raw=$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}')
+          name="${raw%%+*}"
+          short_sha="${GITHUB_SHA::7}"
+          suffix="${{ inputs.tag_suffix }}"
+          if [ -n "$suffix" ]; then
+            tag="v${name}-mothership-${suffix}"
+          else
+            tag="v${name}-mothership-${short_sha}"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build arm64 release APK (without proprietary companion pack)
+        run: bash tooling/build-apk.sh --no-companion --no-star --build-name "${{ steps.ver.outputs.name }}"
+
+      - name: Prepare release assets
+        id: assets
+        run: |
+          set -euo pipefail
+          out=app/build/app/outputs/flutter-apk
+          apk_name="dsh-go-${{ steps.ver.outputs.name }}-mothership-arm64.apk"
+          cp "$out/app-arm64-release.apk" "$out/$apk_name"
+          (cd "$out" && sha256sum "$apk_name" > SHA256SUMS.txt)
+          echo "apk_path=$out/$apk_name" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
+          echo "sums_path=$out/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.assets.outputs.apk_name }}
+          path: |
+            ${{ steps.assets.outputs.apk_path }}
+            ${{ steps.assets.outputs.sums_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.ver.outputs.tag }}"
+          gh release create "$tag" \
+            "${{ steps.assets.outputs.apk_path }}" \
+            "${{ steps.assets.outputs.sums_path }}" \
+            --title "dsh-Go Mothership $tag" \
+            --notes "Automated arm64 APK build with AIWUK Mothership Hub support (synced with upstream \`ccch1mneyyy/dsh-Go\`)." \
+            --latest || \
+          gh release upload "$tag" \
+            "${{ steps.assets.outputs.apk_path }}" \
+            "${{ steps.assets.outputs.sums_path }}" \
+            --clobber
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f app/android/key.properties "$RUNNER_TEMP/mothership-release.jks"
