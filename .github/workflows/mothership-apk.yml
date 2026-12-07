@@ -140,8 +140,17 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Build arm64 release APK (without proprietary companion pack)
-        run: bash tooling/build-apk.sh --no-companion --no-star --build-name "${{ steps.ver.outputs.name }}"
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-v1-
+
+      - name: Build arm64 release APK (side-by-side package, without proprietary companion pack)
+        run: bash tooling/build-apk.sh --side --no-companion --no-star --build-name "${{ steps.ver.outputs.name }}"
 
       - name: Prepare release assets
         id: assets
