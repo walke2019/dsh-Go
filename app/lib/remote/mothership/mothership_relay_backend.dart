@@ -150,7 +150,7 @@ class MothershipRelayBackend implements RelayBackend {
     if ((step == 'totp' || step == 'totp-setup') && challenge != null && challenge.isNotEmpty) {
       throw MothershipTotpException(challenge, isSetup: step == 'totp-setup');
     }
-    final cookie = _extractCookiePair(res.setCookies, 'mothership_session');
+    final cookie = _extractSessionCookie(res.setCookies);
     if (cookie == null) {
       throw const HostLinkError(HostLinkErrorKind.loginFailed, 'Mothership returned no session cookie');
     }
@@ -174,7 +174,7 @@ class MothershipRelayBackend implements RelayBackend {
         _errorMessage(res.json, 'Verification failed (HTTP ${res.statusCode})'),
       );
     }
-    final cookie = _extractCookiePair(res.setCookies, 'mothership_session');
+    final cookie = _extractSessionCookie(res.setCookies);
     if (cookie == null) {
       throw const HostLinkError(HostLinkErrorKind.loginFailed, 'Mothership returned no session cookie');
     }
@@ -451,11 +451,13 @@ class MothershipRelayBackend implements RelayBackend {
     }
   }
 
-  static String? _extractCookiePair(List<String> setCookies, String name) {
-    final prefix = '$name=';
-    for (final raw in setCookies) {
-      final pair = raw.split(';').first.trim();
-      if (pair.startsWith(prefix)) return pair;
+  static String? _extractSessionCookie(List<String> setCookies) {
+    for (final name in const ['__Host-mothership_session', 'mothership_session']) {
+      final prefix = '$name=';
+      for (final raw in setCookies) {
+        final pair = raw.split(';').first.trim();
+        if (pair.startsWith(prefix)) return pair;
+      }
     }
     return null;
   }

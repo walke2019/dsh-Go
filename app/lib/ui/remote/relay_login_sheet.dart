@@ -65,7 +65,15 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
             .verifyMothershipTotp(server: _server.text, challenge: _totpChallenge!, code: code);
         if (mounted) Navigator.of(context).pop(true);
       } on HostLinkError catch (e) {
-        if (mounted) setState(() => _error = e.message);
+        if (mounted) {
+          setState(() {
+            _error = e.message;
+            if (e.message.toLowerCase().contains('sign in again')) {
+              _totpChallenge = null;
+              _totpCode.clear();
+            }
+          });
+        }
       } catch (_) {
         if (mounted) setState(() => _error = context.l10n.remoteErrSignIn);
       } finally {
