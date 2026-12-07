@@ -11,16 +11,15 @@ import 'mothership_relay_backend.dart';
 /// `ds-harness-remote` servers handled by [DshRemoteRelayBackend].
 class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
   HybridRelayBackend({
-    required DshRemoteRelayBackend dshRemote,
+    required this.dshRemote,
     required SecretStore secrets,
     String? customServerUrl,
-  }) : _dshRemote = dshRemote,
-       _mothership = customServerUrl == null
+  }) : _mothership = customServerUrl == null
            ? null
            : MothershipRelayBackend(secrets: secrets, serverOrigin: customServerUrl),
        _customServerUrl = customServerUrl;
 
-  final DshRemoteRelayBackend _dshRemote;
+  final DshRemoteRelayBackend dshRemote;
   final MothershipRelayBackend? _mothership;
   final String? _customServerUrl;
   bool? _isMothership;
@@ -28,15 +27,15 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
   Future<RelayBackend> _resolve() async {
     final ms = _mothership;
     final origin = _customServerUrl;
-    if (ms == null || origin == null) return _dshRemote;
-    if (_isMothership != null) return _isMothership! ? ms : _dshRemote;
+    if (ms == null || origin == null) return dshRemote;
+    if (_isMothership != null) return _isMothership! ? ms : dshRemote;
     if (await ms.hasStoredSession()) {
       _isMothership = true;
       return ms;
     }
     final detected = await MothershipRelayBackend.isMothershipOrigin(origin);
     _isMothership = detected;
-    return detected ? ms : _dshRemote;
+    return detected ? ms : dshRemote;
   }
 
   /// Completes a Mothership TOTP sign-in challenge.
@@ -50,10 +49,10 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
   }
 
   @override
-  bool get available => _dshRemote.available;
+  bool get available => dshRemote.available;
 
   @override
-  String get serverLabel => _dshRemote.serverLabel;
+  String get serverLabel => dshRemote.serverLabel;
 
   @override
   Future<RelayUser?> currentUser() async => (await _resolve()).currentUser();
@@ -82,7 +81,7 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
     if (_isMothership == true) {
       _mothership?.approveHost(host);
     } else {
-      _dshRemote.approveHost(host);
+      dshRemote.approveHost(host);
     }
   }
 
@@ -92,7 +91,7 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
   @override
   bool reconnect(DshClient client) {
     if (_mothership?.reconnect(client) == true) return true;
-    return _dshRemote.reconnect(client);
+    return dshRemote.reconnect(client);
   }
 
   @override
@@ -100,11 +99,11 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
     if (_mothership?.pathOf(client) != null) {
       return _mothership!.probe(client);
     }
-    return _dshRemote.probe(client);
+    return dshRemote.probe(client);
   }
 
   @override
-  RelayPath? pathOf(DshClient client) => _mothership?.pathOf(client) ?? _dshRemote.pathOf(client);
+  RelayPath? pathOf(DshClient client) => _mothership?.pathOf(client) ?? dshRemote.pathOf(client);
 
   @override
   Future<DshClient> connectHost(RelayHost host, {RelayStateCallback? onState}) async =>
@@ -112,14 +111,14 @@ class HybridRelayBackend implements RelayBackend, RelayNetworkBackend {
 
   @override
   RemoteNetworkStatus? networkOf(DshClient client) =>
-      _mothership?.pathOf(client) != null ? null : _dshRemote.networkOf(client);
+      _mothership?.pathOf(client) != null ? null : dshRemote.networkOf(client);
 
   @override
   Future<RemoteNetworkStatus?> inspectNetwork(DshClient client) async =>
-      _mothership?.pathOf(client) != null ? null : _dshRemote.inspectNetwork(client);
+      _mothership?.pathOf(client) != null ? null : dshRemote.inspectNetwork(client);
 
   Future<void> close() async {
     await _mothership?.close();
-    await _dshRemote.close();
+    await dshRemote.close();
   }
 }

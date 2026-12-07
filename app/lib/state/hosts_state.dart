@@ -450,6 +450,10 @@ class RelayServerController extends Notifier<String?> {
   /// and signs in there with email + password.
   Future<void> loginWithPassword({required String server, required String email, required String password}) =>
       ref.read(_relayServerActionsProvider).loginWithPassword(server: server, email: email, password: password);
+
+  /// Completes a Mothership 2FA TOTP challenge on [server].
+  Future<void> verifyMothershipTotp({required String server, required String challenge, required String code}) =>
+      ref.read(_relayServerActionsProvider).verifyMothershipTotp(server: server, challenge: challenge, code: code);
 }
 
 // Commands need their own Ref: the backend watches the server state, so the

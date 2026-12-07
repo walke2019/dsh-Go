@@ -29,11 +29,10 @@ class MothershipTotpException implements Exception {
 ///    cookies, combined into one [DshCookie] for [DshClient.connect].
 class MothershipRelayBackend implements RelayBackend {
   MothershipRelayBackend({
-    required SecretStore secrets,
+    required this.secrets,
     required String serverOrigin,
     HttpClient? httpClient,
-  }) : _secrets = secrets,
-       _origin = Uri.parse(serverOrigin).origin,
+  }) : _origin = Uri.parse(serverOrigin).origin,
        _http = httpClient ?? HttpClient(),
        _ownsHttp = httpClient == null {
     if (_ownsHttp) {
@@ -43,7 +42,7 @@ class MothershipRelayBackend implements RelayBackend {
     }
   }
 
-  final SecretStore _secrets;
+  final SecretStore secrets;
   final String _origin;
   final HttpClient _http;
   final bool _ownsHttp;
@@ -96,17 +95,17 @@ class MothershipRelayBackend implements RelayBackend {
   }
 
   Future<bool> hasStoredSession() async {
-    final cookie = await _secrets.read(_sessionSecretKey);
+    final cookie = await secrets.read(_sessionSecretKey);
     return cookie != null && cookie.isNotEmpty;
   }
 
   @override
   Future<RelayUser?> currentUser() async {
-    final cookie = await _secrets.read(_sessionSecretKey);
+    final cookie = await secrets.read(_sessionSecretKey);
     if (cookie == null || cookie.isEmpty) return null;
     final res = await _requestJson('GET', '/api/v1/auth/me', cookie: cookie);
     if (res.statusCode == 401 || res.statusCode == 403) {
-      await _secrets.delete(_sessionSecretKey);
+      await secrets.delete(_sessionSecretKey);
       return null;
     }
     if (res.statusCode != 200) {
@@ -155,7 +154,7 @@ class MothershipRelayBackend implements RelayBackend {
     if (cookie == null) {
       throw const HostLinkError(HostLinkErrorKind.loginFailed, 'Mothership returned no session cookie');
     }
-    await _secrets.write(_sessionSecretKey, cookie);
+    await secrets.write(_sessionSecretKey, cookie);
     return _userFromJson(res.json, fallbackEmail: email.trim());
   }
 
@@ -179,30 +178,30 @@ class MothershipRelayBackend implements RelayBackend {
     if (cookie == null) {
       throw const HostLinkError(HostLinkErrorKind.loginFailed, 'Mothership returned no session cookie');
     }
-    await _secrets.write(_sessionSecretKey, cookie);
+    await secrets.write(_sessionSecretKey, cookie);
     return _userFromJson(res.json);
   }
 
   @override
   Future<void> logout() async {
-    final cookie = await _secrets.read(_sessionSecretKey);
+    final cookie = await secrets.read(_sessionSecretKey);
     if (cookie != null && cookie.isNotEmpty) {
       try {
         await _requestJson('POST', '/api/v1/auth/logout', cookie: cookie);
       } catch (_) {}
     }
-    await _secrets.delete(_sessionSecretKey);
+    await secrets.delete(_sessionSecretKey);
   }
 
   @override
   Future<List<RelayHost>> listHosts({bool refresh = false}) async {
-    final cookie = await _secrets.read(_sessionSecretKey);
+    final cookie = await secrets.read(_sessionSecretKey);
     if (cookie == null || cookie.isEmpty) {
       throw const HostLinkError(HostLinkErrorKind.notLoggedIn, 'Sign in to Mothership first');
     }
     final res = await _requestJson('GET', '/api/v1/instances', cookie: cookie);
     if (res.statusCode == 401 || res.statusCode == 403) {
-      await _secrets.delete(_sessionSecretKey);
+      await secrets.delete(_sessionSecretKey);
       throw const HostLinkError(HostLinkErrorKind.notLoggedIn, 'Mothership session expired, please sign in again');
     }
     if (res.statusCode != 200) {
@@ -262,7 +261,7 @@ class MothershipRelayBackend implements RelayBackend {
 
   @override
   Future<DshClient> connectHost(RelayHost host, {RelayStateCallback? onState}) async {
-    final sessionCookie = await _secrets.read(_sessionSecretKey);
+    final sessionCookie = await secrets.read(_sessionSecretKey);
     if (sessionCookie == null || sessionCookie.isEmpty) {
       throw const HostLinkError(HostLinkErrorKind.notLoggedIn, 'Sign in to Mothership first');
     }
