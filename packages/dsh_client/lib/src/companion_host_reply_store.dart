@@ -17,7 +17,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     }
     final saved = [archiveId, source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
-    return _withScreenUsageJournal(create: true, waitForLock: false, (journal) {
+    return _writeScreenReceipt(waitForLock: false, (journal) {
       journal.execute('BEGIN IMMEDIATE');
       _prepareOriginalReceiptOrder(journal);
       journal.execute('INSERT OR IGNORE INTO confirmed_host_replies VALUES(?,?,?,?,?,?,?,?,?)', [...saved, _screenUsageChecksum(saved)]);
@@ -25,19 +25,24 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _replayHostReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
-    final saved = [row['archive_id'], row['source_id'], row['request_id'], row['source_rev'],
-      row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
-    if (saved case [String _, final String input, final String request, final int rev, final int control,
-        final String words, final int at, final int offset] when _screenUsageChecksum(saved) == row['checksum']) {
-      // A forget within this turn can move the history cutoff past its own input.
+  Row? _hostReplySource(MemoryRow current, Row receipt) {
+    if (current['control_revision'] != receipt['control_revision']) return null;
+    final id = "reply:${receipt['source_id']}:${receipt['request_id']}";
+    // A forget within this turn can move the cutoff past its own input.
+    return _db.select('''SELECT session_id, character_id FROM memory_messages
+      WHERE id=? AND role='user' AND scope='real' AND source_rev=?
+      AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
+      AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
+      [receipt['source_id'], receipt['source_rev'], id, id]).firstOrNull;
+  }
+
+  _ReplayedReceipt? _replayHostReply(MemoryRow current, Row row) {
+    final reply = _journalReply(row, host: true);
+    if (reply != null) {
+      final (:input, :request, :control, :words, :at, :offset, rev: _) = reply;
       final id = 'reply:$input:$request';
-      final source = _db.select('''SELECT session_id, character_id FROM memory_messages
-        WHERE id=? AND role='user' AND scope='real' AND source_rev=?
-        AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
-        AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
-        [input, rev, id, id]).firstOrNull;
-      if (source != null && current['control_revision'] == control) {
+      final source = _hostReplySource(current, row);
+      if (source != null && _recoverableReply(reply)) {
         try {
           submitMessage(
             id: id, sessionId: source['session_id']! as String, role: 'assistant', text: words,
@@ -49,8 +54,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
           if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source') rethrow;
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup,
-          (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String));
+      return (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String);
     }
+    return null;
   }
 }

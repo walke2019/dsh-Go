@@ -14,7 +14,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     int? observedSentAtMs,
     bool notSent = false,
   }) {
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _writeScreenReceipt((journal) {
       // Earlier versions read and consume bare provider receipts. Keep the
       // confirmed dispatch independently so a later upgrade can still replay it.
       journal.execute('BEGIN IMMEDIATE');
@@ -28,6 +28,37 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       journal.execute('COMMIT');
     });
   }
+
+  bool _writeScreenReceipt(void Function(Database) write, {bool waitForLock = true}) {
+    SqliteException? failure;
+    final saved = _withScreenUsageJournal(write, create: true, waitForLock: waitForLock, onFailure: (error) => failure = error);
+    if (failure case final error? when _damagedJournal(error)) {
+      // The write handle is closed. Replay both kinds before retiring a mixed
+      // journal, even if its empty damaged table was readable through an index.
+      final polling = _pollingRecoveryJournal;
+      final timeout = waitForLock ? null : _db.select('PRAGMA busy_timeout').single.values.single as int;
+      try {
+        if (timeout != null) {
+          // A completed reply can reach this path while its primary write is
+          // still blocked. Its recovery must yield just like the journal write.
+          _pollingRecoveryJournal = true;
+          _db.execute('PRAGMA busy_timeout=0');
+        }
+        _retryDeferredScreenUsage(recoverOriginals: true, damagedWrite: error,
+            pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
+      } finally {
+        _pollingRecoveryJournal = polling;
+        if (timeout != null) _db.execute('PRAGMA busy_timeout=$timeout');
+      }
+    }
+    return saved;
+  }
+
+  /// Only the filtered receipt for this dispatched notice crosses into the accounting journal.
+  bool deferNoticeUsage({required String requestId, required String model, required Map<String, Object?> usage}) =>
+      _writeScreenReceipt((journal) {
+        _saveUsageReceipt(journal, 'notice_receipts', archiveId, requestId, 'deepseek', model, usage);
+      });
 
   void _saveUsageReceipt(Database journal, String table, String archiveId, String requestId,
       String provider, String model, Object payload) {
@@ -69,40 +100,68 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void retryDeferredScreenUsage() {
     _retrySettledReceiptCleanup();
-    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null,
+        pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
   }
 
   void _retryDeferredScreenUsage({
     required bool recoverOriginals, String? throughId, Set<String> pendingEarlierScreenIds = const {},
+    SqliteException? damagedWrite, bool observedOriginal = false,
   }) {
     SqliteException? usageFailure;
-    _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
+    final expiredProofs = <(String, Object?)>{};
+    void replay(Database journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
+      var unreadable = damagedWrite;
       var readablePrimary = true;
-      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
-        if (!tables.contains(table) || (table == 'unsent_receipts' && !readablePrimary)) continue;
-        final Iterable<Row> saved;
+      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts', 'notice_receipts']) {
+        if (!tables.contains(table)) continue;
+        Iterable<Row> saved;
         try {
           saved = journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId]);
         } on SqliteException catch (error) {
-          if (error.resultCode != SqlError.SQLITE_CORRUPT) rethrow;
+          if (!_damagedUsagePage(error)) rethrow;
+          unreadable ??= error;
           // A separate confirmed dispatch can still be read. An unsent proof
           // must not settle a request whose primary receipt could dispute it.
           if (table == 'receipts') readablePrimary = false;
           log('Companion could not read journal table $table (SQLite ${error.extendedResultCode})',
               name: 'companion.memory');
-          continue;
+          saved = _readableUsageRows(journal, table).where((row) => row['archive_id'] == archiveId);
         }
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-            deferLockedCleanup: recoverOriginals);
+            deferLockedCleanup: recoverOriginals || _pollingRecoveryJournal,
+            readablePrimary: readablePrimary, expiredProofs: expiredProofs);
+      }
+      if (unreadable != null) throw unreadable;
+    }
+    _withScreenUsageJournal(create: false, checkWholeJournal: true, expiredProofs: expiredProofs,
+        beforeIsolatingOriginals: recoverOriginals ? (journal) => _replayOriginals(journal, throughId: throughId,
+            pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true) : null,
+        onFailure: (error) => usageFailure = error, (journal) {
+      if (recoverOriginals || !_pollingRecoveryJournal) return replay(journal);
+      // This optional usage pass precedes the ordinary maintenance write. A
+      // busy archive must not make both writes wait for the caller's timeout.
+      final timeout = _db.select('PRAGMA busy_timeout').single.values.single as int;
+      _db.execute('PRAGMA busy_timeout=0');
+      try {
+        replay(journal);
+      } finally {
+        _db.execute('PRAGMA busy_timeout=$timeout');
       }
     });
     if (!recoverOriginals) return;
     if (usageFailure case final error?) {
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
-        _originalRecoveryFailure = error;
+        final probe = _probeTranscriptOriginal(verifyReceipts: true,
+            throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds);
+        // A peer lock hides the rows we just saw. A readable check can release
+        // the barrier if those rows have since been settled, deleted or invalidated.
+        final keepOnBusy = observedOriginal || _recoveringOnOpen || _originalRecoveryFailure != null;
+        _originalRecoveryFailure = probe == _TranscriptProbe.pending || (probe == _TranscriptProbe.busy && keepOnBusy)
+            ? error : null;
         return;
       }
       log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
@@ -112,43 +171,47 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void _replayScreenUsage(Database journal, String table, Iterable<Row> receipts, Set<String> disputed, {
-    required bool hasUnsentProofs, required bool deferLockedCleanup,
+    required bool hasUnsentProofs, required bool deferLockedCleanup, required bool readablePrimary,
+    required Set<(String, Object?)> expiredProofs,
   }) {
     for (final saved in receipts) {
-      final binding = [
-        saved['archive_id'],
-        saved['request_id'],
-        saved['provider'],
-        saved['model'],
-        saved['raw_usage'],
-      ];
-      if (binding.any((value) => value is! String) || _screenUsageChecksum(binding) != saved['checksum']) continue;
+      final receipt = _journalUsage(table, saved);
+      if (receipt == null) continue;
       final requestId = saved['request_id'] as String;
-      if (table == 'unsent_receipts' && disputed.contains(requestId)) continue;
-      final payload = jsonDecode(saved['raw_usage'] as String);
-      // Earlier journals contain only the provider receipt. Only an observed
-      // Host dispatch frame supplies a send time alongside that receipt.
-      final (observedSentAtMs, notSent, usage) = switch (payload) {
-        [final int at, final Map<String, Object?> usage] => (at, false, usage),
-        [false, final Map<String, Object?> usage] when table == 'unsent_receipts' => (null, true, usage),
-        final Map<String, Object?> usage => (null, false, usage),
-        _ => (null, false, null),
-      };
-      if (usage == null) continue;
-      final terminal = usage['terminal'];
-      if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
+      final (:usage, sentAt: observedSentAtMs, :notSent) = receipt;
+      final terminal = usage['terminal'] as String;
       var retain = false;
+      _ReplayedReceipt? settledProof;
+      void awaitEvidence(Row row) {
+        // Keep both original payloads. An expired or terminal request only
+        // stops vetoing isolation after SQLite confirms this file is damaged.
+        retain = true;
+        final since = (row['uncertain_at_ms'] ?? row['reserved_at_ms']) as int;
+        // Cold opening also releases reservations. A readable first receipt
+        // can still match its not-sent proof if that proof becomes available.
+        final hasFirstReceipt = table == 'receipts' || disputed.contains(requestId);
+        final pending = row['state'] == 'reserved' || row['terminal'] == 'dispatch_unknown' ||
+            (hasFirstReceipt && row['terminal'] == 'not_sent' && row['raw_usage'] == null);
+        if (row['sent_at_ms'] != null || !pending || _now() - since >= Duration.millisecondsPerDay) {
+          expiredProofs.add((table, saved['checksum']));
+        }
+      }
       _transaction(() {
         final rows = _db.select(
-          "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
-          [saved['request_id'], saved['provider'], saved['model']],
+          'SELECT * FROM memory_requests WHERE id=? AND category=? AND provider=? AND model=?',
+          [requestId, table == 'notice_receipts' ? 'notice' : 'chat', saved['provider'], saved['model']],
         );
         if (rows.isEmpty) return;
         final row = rows.single;
+        if ((table == 'unsent_receipts' && disputed.contains(requestId)) ||
+            (notSent && !readablePrimary && !_sameReceiptPayload(row['raw_usage'], usage))) {
+          awaitEvidence(row);
+          return;
+        }
         if (row['raw_usage'] != null && !_sameReceiptPayload(row['raw_usage'], usage)) {
           // A legacy reader may already have consumed the bare receipt. Keep
           // the contradictory proof for an unresolved request.
-          retain = notSent && row['sent_at_ms'] == null && row['state'] != 'released';
+          if (notSent && row['sent_at_ms'] == null && row['state'] != 'released') awaitEvidence(row);
           return;
         }
         if (notSent) {
@@ -166,22 +229,25 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
               (row['state'] == 'reserved' || row['terminal'] == 'not_sent')) {
             final String? proof;
             try {
-              proof = _savedUsageReceipt(journal, 'unsent_receipts', binding.sublist(0, 4));
+              proof = _savedUsageReceipt(journal, 'unsent_receipts',
+                  [saved['archive_id'], requestId, saved['provider'], saved['model']]);
             } on SqliteException catch (error) {
               if (error.resultCode != SqlError.SQLITE_CORRUPT) rethrow;
               // Keep the bare receipt for this request until its proof is readable.
               // Other requests can still have independent confirmation of dispatch.
               disputed.add(requestId);
-              retain = true;
+              awaitEvidence(row);
               return;
             }
-            if (_sameReceiptPayload(proof, [false, usage])) {
+            if (proof != null && _sameReceiptPayload(proof, [false, usage])) {
               _recordUnsentUsage(row, usage);
+              settledProof = (table: 'unsent_receipts', id: requestId, hostRequest: null,
+                checksum: _screenUsageChecksum([saved['archive_id'], requestId, saved['provider'], saved['model'], proof]));
             } else if (proof != null) {
               // Older writers could pair different payloads. Keep both until
               // the request acquires a matching primary receipt.
               disputed.add(requestId);
-              retain = true;
+              awaitEvidence(row);
             }
           }
           return;
@@ -206,6 +272,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       // A crash between these two commits can only replay the same receipt.
       _deleteReplayedReceipt(journal, deferLockedCleanup,
           (table: table, id: saved['request_id']! as String, hostRequest: null, checksum: saved['checksum']! as String));
+      if (settledProof case final proof?) _deleteReplayedReceipt(journal, deferLockedCleanup, proof);
     }
   }
 
@@ -219,12 +286,23 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   // Only this DELETE follows a completed or superseded primary write. Keep
   // its key for later without treating a read-only journal as a failed chat.
   void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
+    // Finish the read snapshot before cleaning its settled copies. A busy
+    // journal commit then leaves the original available to the next chat.
+    if (!journal.autocommit) {
+      _settledReceiptCleanup.add(receipt);
+      return;
+    }
     try {
       _deleteReceiptCopy(journal, receipt);
       _settledReceiptCleanup.remove(receipt);
     } on SqliteException catch (error) {
+      if (_damagedUsagePage(error)) {
+        _settledDamagedCopies.add((receipt.table, receipt.checksum));
+        return;
+      }
       if (!deferLockedCleanup ||
-          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
+          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY, SqlError.SQLITE_FULL}
+              .contains(error.resultCode)) {
         rethrow;
       }
       _settledReceiptCleanup.add(receipt);
@@ -280,35 +358,64 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
-    required bool create, bool ifMissing = false, bool waitForLock = true, void Function(SqliteException)? onFailure,
+    required bool create, bool ifMissing = false, bool waitForLock = true, bool checkWholeJournal = false,
+    bool Function(Database)? beforeIsolatingOriginals, Set<(String, Object?)> expiredProofs = const {},
+    void Function(SqliteException)? onFailure,
   }) {
     if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
     if (!create && !File(path).existsSync()) {
       if (!ifMissing) return false;
       // A hidden parent also makes existsSync return false. A settled receipt
-      // is known to be gone only when opening the file confirms that.
+      // is known to be gone only when checking its metadata confirms that.
       try {
-        File(path).openSync().closeSync();
+        File(path).lastModifiedSync();
       } on PathNotFoundException {
         return true;
       }
     }
-    Database? journal;
+    Database? journal, guard;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
+      if (create) guard = _usageWriterGuard(path);
       journal.execute(!waitForLock || _pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
       action(journal);
+      if (!create && _settledDamagedCopies.isNotEmpty) {
+        journal.config.setIntConfig(_noCheckpointOnClose, 1);
+        journal.close();
+        journal = null;
+        CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, SqlError.SQLITE_CORRUPT, archiveId,
+            _settledDamagedCopies, checkWholeJournal: true);
+      }
       return true;
     } on SqliteException catch (error) {
+      if (_damagedUsagePage(error)) journal?.config.setIntConfig(_noCheckpointOnClose, 1);
+      if ((beforeIsolatingOriginals != null || checkWholeJournal) && _damagedJournal(error)) {
+        journal?.close();
+        journal = null;
+        guard?.close();
+        guard = null;
+        try {
+          CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, archiveId,
+              _settledDamagedCopies, checkWholeJournal: checkWholeJournal, beforeIsolatingOriginals: beforeIsolatingOriginals,
+              expiredProofs: expiredProofs);
+        } on SqliteException catch (recoveryError) {
+          onFailure?.call(recoveryError);
+          return false;
+        }
+      }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
       // survives an unavailable archive or journal for the next local retry.
       return false;
     } finally {
       journal?.close();
+      guard?.close();
     }
   }
 }
+
+bool _damagedJournal(SqliteException error) =>
+    error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB;
 
 String _screenUsageChecksum(List<Object?> receipt) => sha256.convert(utf8.encode(jsonEncode(receipt))).toString();

@@ -168,6 +168,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       limit: 8,
       screenLimit: 1,
     );
+    final bounds = owner.store.screenHistoryTimeBounds(history);
+    int minutesAgo(MemoryRow row) {
+      final at = bounds[row['id']] ?? row['said_at_utc']! as int;
+      return now > at ? (now - at) ~/ 60000 : 0;
+    }
     final observation = Map<String, Object?>.of(context)..remove('element_texts');
     final input = jsonEncode({
       'screen_observation': observation,
@@ -176,7 +181,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           {
             'role': row['role'],
             'text': row['text'],
-            'minutes_ago': now > (row['said_at_utc']! as int) ? (now - (row['said_at_utc']! as int)) ~/ 60000 : 0,
+            'minutes_ago': minutesAgo(row),
           },
       ],
       if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
@@ -231,10 +236,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     ];
     const outputTokens = 220;
     final body = companionAgentRequestBody(system: system, messages: messages, maxTokens: outputTokens);
+    final source = ModelSelection(provider: route.provider, model: route.model);
     final id = owner.store.reserveRequest(
       category: 'chat',
-      provider: route.provider,
-      model: route.model,
+      provider: source.provider,
+      model: source.model,
       inputTokens: estimateTokens(jsonEncode(body)).ceil(),
       outputTokens: outputTokens,
     );
@@ -242,7 +248,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       if (id != null) owner.store.finishRequest(id, terminal: 'not_sent');
       return null;
     }
-    final request = _asideRequest = CompanionAgentModelRequest(id);
+    final request = _asideRequest = CompanionAgentModelRequest(id, lightModel: source.model);
     owner.retainReceipt(request.settled.future);
     var modelAttempted = false;
     var completeReceipt = false;
@@ -269,8 +275,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       journaled = owner.store.deferScreenUsage(
         archiveId: archive['id']! as String,
         requestId: id,
-        provider: route.provider,
-        model: route.model,
+        provider: source.provider,
+        model: source.model,
         usage: usage,
         observedSentAtMs: pendingHostSentAt,
       );
@@ -311,10 +317,15 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           try {
             settleUsage(usage);
           } on SqliteException catch (error) {
-            if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+            final readOnly = error.resultCode == SqlError.SQLITE_READONLY;
+            if (!readOnly && error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+              rethrow;
+            }
             // The model already replied. Keep the actual usage while its stream drains.
             pendingUsage = usage;
             preserveUsage(usage);
+            // Preserve the returned evidence before reporting the primary write failure.
+            if (readOnly) rethrow;
           }
           completeReceipt = usage['terminal'] == 'complete';
           hostTurnEnded = usage['terminal'] == 'provider_error' && usage['stop_reason'] == 'end_turn';
@@ -329,11 +340,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         failed('request_failed');
         return null;
       }
-      final decoded = _screenJson(message.text, ModelSelection(provider: route.provider, model: route.model));
+      final decoded = _screenJson(message.text, source);
       if (decoded == null) {
         // A complete, empty message can pace this screen even when its adapter has no dispatch receipt.
         if (image == null && completeReceipt && message.stopReason == 'end_turn' &&
-            message.text.trim().isEmpty) {
+            !companionScreenHasText(message.text)) {
           onEmptyText?.call();
         }
         failed('request_failed');

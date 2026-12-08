@@ -1,5 +1,60 @@
 part of 'companion_memory_store.dart';
 
+final _screenTextContent = RegExp(r'[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true);
+
+/// Joiners and variation selectors remain part of a word or emoji. A whole
+/// line made only of spacing and invisible controls has no screen speech.
+bool companionScreenHasText(String text) => _screenTextContent.hasMatch(text);
+
+/// A complete action or expression in the stored or displayed reply.
+final companionReplyMark = RegExp(r'[\[【]\s*(表情|动作|emotion|action)\s*[:：]\s*([^\]】\n]{1,40}?)\s*[\]】]', caseSensitive: false);
+final _markAndSpace = RegExp('${companionReplyMark.pattern}[ \\t]*', caseSensitive: false);
+
+/// Removes complete marks and their following horizontal space. A streaming
+/// caller can still hold back the incomplete mark at the end.
+String companionStripReplyMarks(String text) => text.replaceAll(_markAndSpace, '');
+
+// Unicode mode matches an isolated UTF-16 surrogate and preserves a valid pair.
+final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
+
+// Repeat checks, presentation, storage and her history use the same screen
+// line: marks and NUL go, again until nothing changes, so a mark that only
+// forms once an inner one is gone goes too, and a second pass changes nothing.
+String companionScreenLineWords(String text) => _screenLineWords(text);
+
+String _screenLineWords(String text, [List<int>? originalUnits]) {
+  var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
+  for (;;) {
+    final stripped = companionStripReplyMarks(words);
+    final trimmed = stripped.trim();
+    final next = trimmed.replaceAll('\u0000', '');
+    if (next == words) return companionScreenHasText(next) ? next : '';
+    if (originalUnits != null) {
+      _omitScreenUnits(words, _markAndSpace, originalUnits);
+      final left = stripped.length - stripped.trimLeft().length;
+      originalUnits.removeRange(left + trimmed.length, originalUnits.length);
+      originalUnits.removeRange(0, left);
+      _omitScreenUnits(trimmed, '\u0000', originalUnits);
+    }
+    words = next;
+  }
+}
+
+// Keep the original UTF-16 position of each surviving unit, including both
+// halves of a non-BMP character. Later passes can expose a nested mark.
+void _omitScreenUnits(String text, Pattern omitted, List<int> units) {
+  var from = 0, kept = 0;
+  for (final match in omitted.allMatches(text)) {
+    final end = kept + match.start - from;
+    units.setRange(kept, end, units, from);
+    kept = end;
+    from = match.end;
+  }
+  final end = kept + text.length - from;
+  units.setRange(kept, end, units, from);
+  units.length = end;
+}
+
 /// Everything captured by the phone when the display acknowledged this line.
 typedef CompanionShownScreenLine = ({
   ({String id, int cutoff}) history, String id, String sessionId, String? characterId, String? hostKey,
@@ -50,7 +105,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     offsetMinutes: line.offsetMinutes, screenSaw: line.saw, screenAppLabel: line.appLabel,
   );
 
-  bool deferShownScreenOriginal(CompanionShownScreenLine line, {int? displayGrant}) => _withScreenUsageJournal(create: true, (journal) {
+  bool deferShownScreenOriginal(CompanionShownScreenLine line, {int? displayGrant}) =>
+      _writeScreenReceipt((journal) {
     journal.execute('BEGIN IMMEDIATE');
     _prepareOriginalReceiptOrder(journal);
     final fields = [line.history.id, line.id, line.history.cutoff, line.sessionId, line.characterId,
@@ -79,29 +135,11 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
         journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=?', [archiveId, sourceId]);
       });
 
-  void _replayShownScreenLine(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
-    final archiveId = current['id']! as String;
-    final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
-      row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
-    final checksum = row['checksum'];
-    if (fields case [String _, final String id, final int cutoff, final String session, final String? role,
-        final String? host, final String words, final int at, final int offset, final String? saw,
-        final String? label] when id.startsWith('screen:') && checksum is String) {
-      final parts = checksum.split(':');
-      final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
-      if (grant == null) {
-        // A legacy receipt proves what was shown, not whether the person
-        // allowed long-term memory at display or kept that permission.
-        if (checksum != _screenUsageChecksum(fields)) {
-          return;
-        }
-      } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
-        return;
-      }
+  _ReplayedReceipt? _replayShownScreenLine(MemoryRow current, Row row) {
+    final receipt = _journalShownLine(row);
+    if (receipt != null && receipt.line.history.id == current['id']) {
       try {
-        saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
-          characterId: role, hostKey: host, words: words, saidAtUtc: at, offsetMinutes: offset, saw: saw, appLabel: label),
-            displayGrant: grant ?? -1);
+        saveShownScreenOriginal(receipt.line, displayGrant: receipt.grant);
       } on DshRemoteException catch (error) {
         // A control, correction, or tombstone committed since display wins.
         if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source' &&
@@ -109,8 +147,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
           rethrow;
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup,
-          (table: 'shown_screen_lines', id: id, hostRequest: null, checksum: row['checksum']! as String));
+      return (table: 'shown_screen_lines', id: receipt.line.id, hostRequest: null, checksum: row['checksum']! as String);
     }
+    return null;
   }
 }

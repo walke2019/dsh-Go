@@ -8259,6 +8259,57 @@ class L10nEn extends L10n {
   String get companionSpeechPullHint => 'Pull down for history';
 
   @override
+  String get companionBindSessionTitle => 'Bind existing chat';
+
+  @override
+  String get companionBindSessionHint => 'Switch back to an earlier companion chat on this host';
+
+  @override
+  String get companionBindSessionSheetHint => 'Shows earlier companion chats on this host, including archived ones.';
+
+  @override
+  String get companionBindSessionDisconnected => 'Not connected to a host right now. Connect first to pick a chat.';
+
+  @override
+  String get companionBindSessionLoading => 'Looking for companion chats…';
+
+  @override
+  String get companionBindSessionEmpty => 'No other companion chats are available to bind on this host.';
+
+  @override
+  String get companionBindSessionLoadFailed => 'Couldn’t load the host’s chats right now. Try again later.';
+
+  @override
+  String get companionBindSessionCurrent => 'Current';
+
+  @override
+  String get companionBindSessionArchived => 'Archived';
+
+  @override
+  String get companionBindSessionConfirmTitle => 'Bind this chat?';
+
+  @override
+  String companionBindSessionConfirmBody(String title) {
+    return 'Her room will switch to “$title” and archive the current room chat on the host. If you asked her to forget something earlier, anything already written in the older chat stays there.';
+  }
+
+  @override
+  String get companionBindSessionConfirmAction => 'Bind';
+
+  @override
+  String get companionBindSessionDone => 'Switched back to that chat.';
+
+  @override
+  String get companionBindSessionUnsupported =>
+      'This host engine is too old to rebind an existing chat. Update the host first.';
+
+  @override
+  String get companionBindSessionInUse => 'That chat is already bound to another companion.';
+
+  @override
+  String get companionBindSessionFailed => 'Couldn’t bind that chat. Try again later.';
+
+  @override
   String get automaticDiagnosticsRecover => 'Recover local records';
 
   @override
@@ -12215,6 +12266,150 @@ class L10nEn extends L10n {
   String get stargazerSwitchAccount => 'Switch GitHub account';
 
   @override
+  String get whaleIslandTitle => 'Whale Island · 3D Cabin';
+
+  @override
+  String whaleIslandNumberedTitle(int serialNo) {
+    return 'Whale Island #$serialNo';
+  }
+
+  @override
+  String get whaleIslandCardLitPendingSubtitle => 'The warm lamp is lit · Sync your global island number';
+
+  @override
+  String get whaleIslandOneTapStarCta => 'Star on GitHub & claim your island';
+
+  @override
+  String whaleIslandVerifyNowSignedIn(String login) {
+    return 'Already starred? Verify @$login';
+  }
+
+  @override
+  String get whaleIslandVerifyNowConnect => 'Already starred? Connect GitHub to claim';
+
+  @override
+  String get whaleIslandReturnGuideSignedIn =>
+      'Return here after starring—we\'ll verify and engrave your number automatically';
+
+  @override
+  String get whaleIslandReturnGuideSignIn =>
+      'Once you\'ve starred, connect GitHub in one step to claim your unique number';
+
+  @override
+  String whaleIslandDaysTogether(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days together',
+      one: '1 day together',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get whaleIslandMoodNight => 'Night';
+
+  @override
+  String get whaleIslandMoodSunset => 'Sunset';
+
+  @override
+  String get whaleIslandMoodMorning => 'Morning';
+
+  @override
+  String get whaleIslandCamOverview => 'Overview';
+
+  @override
+  String get whaleIslandCamWhale => 'Whale';
+
+  @override
+  String get whaleIslandCamPlaque => 'Plaque';
+
+  @override
+  String get whaleIslandSyncNumber => 'Sync island number';
+
+  @override
+  String get whaleIslandSyncingNumber => 'Claiming your global island number…';
+
+  @override
+  String get whaleIslandClaimSyncError =>
+      'Your Star is verified! Couldn\'t reach the island registry right now—tap Sync island number anytime to claim your sequential number.';
+
+  @override
+  String get whaleIslandClaimUnauthorized =>
+      'Your GitHub sign-in expired. Reconnect GitHub to sync your island number.';
+
+  @override
+  String get whaleIslandStageLoading => 'Lighting the 3D cabin lamp…';
+
+  @override
+  String get whaleIslandStageUnavailable => 'Couldn\'t load the 3D Whale Island scene right now. Please try again.';
+
+  @override
+  String get whaleIslandZeroScopeNote => 'Zero write scope · Checks public star status only';
+
+  @override
+  String whaleIslandUnlockCelebration(int serialNo) {
+    return 'Welcome home, keeper of Whale Island #$serialNo';
+  }
+
+  @override
+  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
+    return '$claimed stargazers settled · Next NO. $nextSerial';
+  }
+
+  @override
+  String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
+
+  @override
+  String get whaleIslandSettingsEntryUnlit => 'Star to claim your own number';
+
+  @override
+  String get whaleIslandEntryValueUnlit => 'Star to claim';
+
+  @override
+  String whaleIslandSettingsEntryLit(int serial) {
+    return 'Island #$serial · Enter 360° diorama';
+  }
+
+  @override
+  String get whaleIslandStarPromptCardTitle => 'Star to claim your unique numbered 3D diorama';
+
+  @override
+  String get whaleIslandStarPromptCardSub => '829,440 unique rooms · Embossed serial nameplate';
+
+  @override
+  String get whaleIslandStarPromptPreviewBtn => 'Preview 3D';
+
+  @override
+  String get whaleIslandPosterBtn => 'Poster';
+
+  @override
+  String get whaleIslandPosterTitle => 'Whale Island Collector Card';
+
+  @override
+  String get whaleIslandPosterSave => 'Save to Photos';
+
+  @override
+  String get whaleIslandPosterShare => 'Share Card';
+
+  @override
+  String get whaleIslandPosterSaved => 'Saved collector card to Photos';
+
+  @override
+  String get whaleIslandPosterSaveFailed => 'Couldn\'t save—try system share instead';
+
+  @override
+  String get whaleIslandPosterSubtitle => '1 of 829,440 unique dioramas · Numbered edition';
+
+  @override
+  String get whaleIslandPosterUnlitHint => 'Preview edition · Star on GitHub to engrave your number';
+
+  @override
+  String whaleIslandGithubIdTag(int id) {
+    return 'ID #$id';
+  }
+
+  @override
   String get iosSaveToFiles => 'Save to Files';
 
   @override
@@ -13967,6 +14162,36 @@ class L10nEn extends L10n {
   @override
   String get performanceFluidHint =>
       'Springy releases, a soft glow under your finger, cards that open into pages. Costs almost no battery';
+
+  @override
+  String get performanceMotionDetails => 'Motion details';
+
+  @override
+  String get performanceMotionDetailsHint => 'Tune progressive blur, shimmer, and text reveal';
+
+  @override
+  String get performanceProgressiveBlur => 'Progressive edge blur';
+
+  @override
+  String get performanceProgressiveBlurHint => 'Soften content fading under top and bottom bars';
+
+  @override
+  String get performanceTextShimmer => 'Thinking text shimmer';
+
+  @override
+  String get performanceTextShimmerHint => 'Subtle sheen across thinking and active status labels';
+
+  @override
+  String get performanceTextScramble => 'Text scramble reveal';
+
+  @override
+  String get performanceTextScrambleHint => 'Decode-style character transition on status and title changes';
+
+  @override
+  String get performanceDynamicToolbar => 'Dynamic toolbar motion';
+
+  @override
+  String get performanceDynamicToolbarHint => 'Spring transitions when toolbars expand and settle';
 
   @override
   String get performanceFollowMode => 'Follow the performance mode';
@@ -21264,6 +21489,9 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwFluidMotion => 'fluid,spring,bounce,glow,smooth';
+
+  @override
+  String get searchKwMotionDetails => 'motion details,progressive blur,shimmer,scramble,toolbar';
 
   @override
   String get searchKwNotifyEnabled => 'notifications on,turn off notifications';

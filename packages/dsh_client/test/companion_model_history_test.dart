@@ -44,6 +44,94 @@ void main() {
   });
   tearDown(() => store.close());
 
+  test('older invisible screen originals do not consume model or Host history slots', () {
+    MemoryRow add(String id, String text, {String role = 'assistant'}) => store.submitMessage(id: id,
+        sessionId: session, characterId: character, role: role, text: text, saidAtUtc: 1796140800000, offsetMinutes: 0);
+    const blank = '\u200b\u2060', visible = '❤️ می‌خوانم';
+    add('screen:user:legacy', blank, role: 'user');
+    add('screen::visible', visible);
+    for (var i = 0; i < 10; i++) {
+      add('screen::blank-$i', blank);
+    }
+    final after = add('user::after', '继续。', role: 'user');
+    final before = after['first_seq']! as int;
+    expect(ids(history(limit: 2, screenLimit: 1)), ['screen:user:legacy', 'screen::visible', 'user::after']);
+    expect(ids(store.modelMessages(sessionId: session, characterId: character, idPrefix: 'screen::', limit: 1)),
+        ['screen::visible']);
+    expect(ids(store.unboundScreenMessagesBefore(sessionId: session, characterId: character, beforeSeq: before,
+        saidAtUtc: 1796140800000)), ['screen::visible']);
+    expect(store.screenLineTextForDelivery('screen::blank-9', archiveId: store.archiveId), isNull);
+    expect(store.screenLineTextForDelivery('screen::visible', archiveId: store.archiveId), visible);
+    expect(store.messages(), hasLength(13));
+    store.editMessage(id: 'screen::blank-9', expectedSourceRev: 1, text: '灯亮了。');
+    expect(ids(history(limit: 2, screenLimit: 1)), ['screen:user:legacy', 'screen::blank-9', 'user::after']);
+  });
+
+  test('a damaged screen text cell does not hide healthy conversation history', () {
+    say('user-before', role: 'user');
+    say('screen::old');
+    say('screen::visible');
+    database.execute("UPDATE memory_messages SET text=X'ff00' WHERE id='screen::old'");
+    expect(ids(history(limit: 8, screenLimit: 8)), ['user-before', 'screen::visible']);
+  });
+
+  test('direction-only edits leave room for earlier spoken screen history', () {
+    const marks = ['【AcTiOn：nod】', '[表情:开心]\u2060', '[动[emotion:calm]作:点头]'];
+    final user = say('user::before', role: 'user');
+    store.editMessage(id: user['id']! as String, expectedSourceRev: 1, text: marks.first);
+    for (var i = 0; i < 16; i++) {
+      final id = 'screen::lamp-$i';
+      say(id);
+      if (i >= 8) {
+        store.editMessage(id: id, expectedSourceRev: 1, text: marks[i % marks.length]);
+      }
+    }
+    final after = say('user::after', role: 'user');
+    final before = after['first_seq']! as int;
+    final spoken = [for (var i = 0; i < 8; i++) 'screen::lamp-$i'];
+    expect(ids(history(limit: 2)), ['user::before', ...spoken, 'user::after']);
+    expect(ids(store.unboundScreenMessagesBefore(
+      sessionId: session, characterId: character, beforeSeq: before, saidAtUtc: 1796140800000,
+    )), spoken);
+    expect(store.screenLineTextForDelivery('screen::lamp-15', archiveId: store.archiveId), isNull);
+    expect(store.messages().singleWhere((row) => row['id'] == 'screen::lamp-15')['text'], marks.first);
+    expect(history(limit: 2).first['text'], marks.first);
+    store.editMessage(id: 'screen::lamp-15', expectedSourceRev: 2, text: '【表情:开心】灯又亮了。');
+    expect(ids(history()).where((id) => spoken.contains(id) || id == 'screen::lamp-15'),
+        [...spoken.skip(1), 'screen::lamp-15']);
+  });
+
+  for (final reader in ['model history', 'first Host input', 'late delivery']) {
+    test('a mixed screen correction sends its displayed words through $reader', () {
+      const raw = '【动作：点头】栈桥[表情:开心]边的灯。', spoken = '栈桥边的灯。';
+      const id = 'screen::lantern', literal = '字面上写着[动作:旋转]。';
+      say('user::first', role: 'user');
+      store.editMessage(id: 'user::first', expectedSourceRev: 1, text: literal);
+      say('reply::first');
+      store.editMessage(id: 'reply::first', expectedSourceRev: 1, text: raw);
+      say(id);
+      store.editMessage(id: id, expectedSourceRev: 1, text: raw);
+      final after = say('user::after', role: 'user');
+
+      final words = switch (reader) {
+        'model history' => history().singleWhere((row) => row['id'] == id)['text'],
+        'first Host input' => store.unboundScreenMessagesBefore(
+          sessionId: session, characterId: character, beforeSeq: after['first_seq']! as int, saidAtUtc: 1796140800000,
+        ).single['text'],
+        _ => store.screenLineTextForDelivery(id, archiveId: store.archiveId),
+      };
+      expect(words, spoken);
+      final original = store.messages().singleWhere((row) => row['id'] == id);
+      expect([original['text'], original['source_rev']], [raw, 2]);
+      expect(history().singleWhere((row) => row['id'] == 'user::first')['text'], literal);
+      expect(history().singleWhere((row) => row['id'] == 'reply::first')['text'], raw);
+
+      store.editMessage(id: id, expectedSourceRev: 2, text: '【动作:点头】');
+      expect(store.screenLineTextForDelivery(id, archiveId: store.archiveId), isNull);
+      expect(ids(history()), isNot(contains(id)));
+    });
+  }
+
   test('model history keeps a real exchange after twenty-two screen lines', () {
     say('user-before', role: 'user');
     say('reply-before');

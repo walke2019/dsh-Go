@@ -1,9 +1,10 @@
 /// The phone owns one memory database. Network work stays outside transactions.
 library;
 
+import 'dart:async' show StreamController, StreamSubscription, Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
-import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
+import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Link, PathNotFoundException, Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -32,6 +33,16 @@ part 'companion_chat_reply_store.dart';
 part 'companion_shown_screen_store.dart';
 part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
+part 'companion_usage_journal_recovery.dart';
+
+const _screenMessage = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
+const _conversationText = '(NOT ($_screenMessage) OR companion_screen_has_text(m.text))';
+
+enum _TranscriptProbe {
+  clear, pending, busy, damaged;
+
+  bool get needsReplay => this == pending || this == damaged;
+}
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -140,6 +151,11 @@ class CompanionMemoryStore {
       _createId = createId ?? uuidV4 {
     try {
       setRequestBudget(requestBudget);
+      _db.createFunction(functionName: 'companion_screen_has_text', argumentCount: const AllowedArgumentCount(1),
+          deterministic: true, function: (args) {
+            final words = args.single;
+            return words is String && companionScreenLineWords(words).isNotEmpty ? 1 : 0;
+          });
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _supportedSchemaVersion();
@@ -443,10 +459,27 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      if (version < 25) {
+        _migrateTo(25, () {
+          _db.execute('''
+            CREATE TABLE IF NOT EXISTS memory_legacy_reads (
+              legacy_store_id TEXT PRIMARY KEY NOT NULL, read_revision INTEGER NOT NULL
+            );
+            INSERT INTO memory_legacy_reads(legacy_store_id,read_revision)
+              SELECT legacy_store_id,MAX(cleanup_read_revision) FROM memory_migrations GROUP BY legacy_store_id
+              ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=MAX(read_revision,excluded.read_revision);
+            PRAGMA user_version = 25;
+          ''');
+          _installLegacyReadGuards();
+        });
+      }
+      _presenceArchiveId = archive['id']! as String;
       _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
       _transaction(() {
+        // Early v25 archives already have per-source reads but may lack the guards.
+        _installLegacyReadGuards();
         _initializeShownScreenPermission();
         // Chat reads a separate window of screen speech, even when the room has none.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
@@ -567,12 +600,12 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
-      _presenceArchiveId = archive['id']! as String;
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       _retryDeferredScreenUsage(recoverOriginals: true);
       retryDeferredHostChatUsage();
+      _listenForHostUsageWrites();
       _recoveringOnOpen = false;
     } catch (_) {
       _db.close();
@@ -583,36 +616,53 @@ class CompanionMemoryStore {
   // A different writer may have journaled a confirmed line since this owner
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
-  bool _hasNewTranscriptOriginal({Set<String> pendingEarlierScreenIds = const {}, String? throughId}) {
+  _TranscriptProbe _probeTranscriptOriginal({
+    bool verifyReceipts = false, Set<String> pendingEarlierScreenIds = const {}, String? throughId,
+  }) {
     _retrySettledReceiptCleanup();
-    var found = false;
-    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+    var result = _TranscriptProbe.clear;
+    _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
+      // A readable catalog may still hold other kinds of confirmations. Settle
+      // usage first, then inspect all three under the recovery transaction.
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        result = _TranscriptProbe.busy;
+      } else if (_damagedJournal(error)) {
+        result = _TranscriptProbe.damaged;
+      }
+    }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
+      late final current = archive;
       for (final row in tables) {
         final table = row['name'] as String;
         final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
-        for (final receipt in journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId])) {
-          final id = receipt['id'];
+        final ids = verifyReceipts
+            ? _usageReceiptsForArchive(journal, table, archiveId).where((row) =>
+                _verifiedOriginalRow(table, row) && (table != 'confirmed_host_replies' || _hostReplySource(current, row) != null))
+                .map((row) => table == 'shown_screen_lines' ? row['source_id'] : "reply:${row['source_id']}:${row['request_id']}")
+            : journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId]).map((row) => row['id']);
+        for (final id in ids) {
           if (table == 'shown_screen_lines' && id != throughId && pendingEarlierScreenIds.contains(id)) continue;
           if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
             UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
-            found = true;
+            result = _TranscriptProbe.pending;
             return;
           }
         }
       }
     });
-    return found;
+    return result;
   }
 
-  void _recoverDeferredOriginals({
-    String? throughId, Set<String> pendingEarlierScreenIds = const {},
-  }) {
+  void _recoverDeferredOriginals({String? throughId, Set<String> pendingEarlierScreenIds = const {}}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(create: false, onFailure: (error) {
+    final invalidReplyKeys = <(String, List<Object?>)>[];
+    final replayed = _withScreenUsageJournal(create: false,
+        beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId,
+            pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true),
+        onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -624,54 +674,166 @@ class CompanionMemoryStore {
     }, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN');
-      final current = archive;
-      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
-      final tracked = tables.contains('original_receipt_order');
-      final legacy = <bool Function()>[];
-      final pending = <({int sequence, bool Function() replay})>[];
-      for (final (table, apply) in [
-        ('shown_screen_lines', _replayShownScreenLine),
-        ('completed_chat_replies', _replayCompletedChatReply),
-        ('confirmed_host_replies', _replayHostReply),
-      ]) {
-        if (!tables.contains(table)) continue;
-        final order = tracked ? 'o.rowid' : 'NULL';
-        final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-        for (final row in journal.select(
-          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
-          [current['id']],
-        )) {
-          if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
-              pendingEarlierScreenIds.contains(row['source_id'])) {
-            continue;
-          }
-          bool replay() {
-            _replayingTranscript = true;
-            try {
-              // A completed main write stays visible even if its receipt copy cannot be removed yet.
-              apply(journal, current, row, true);
-            } finally {
-              _replayingTranscript = false;
-            }
-            // A live callback may be saving this very receipt. Subsequent
-            // confirmations still belong to their own future opportunity.
-            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
-                : "reply:${row['source_id']}:${row['request_id']}");
-          }
-          if (row['receipt_sequence'] case final int sequence) {
-            pending.add((sequence: sequence, replay: replay));
-          } else {
-            // Older files recorded order within each table only.
-            legacy.add(replay);
-          }
+      _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds,
+          invalidReplyKeys: invalidReplyKeys);
+      journal.execute('COMMIT');
+    });
+    _retrySettledReceiptCleanup();
+    if (!replayed || invalidReplyKeys.isEmpty) {
+      return;
+    }
+    // A peer can repair the payload without changing its stored checksum.
+    // Read it again under the cleanup write lock before discarding anything.
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      journal.execute('BEGIN IMMEDIATE');
+      const where = 'archive_id=? AND request_id=? AND source_id=?';
+      for (final (table, key) in invalidReplyKeys) {
+        final row = journal.select('SELECT * FROM $table WHERE $where', key).firstOrNull;
+        if (row != null && _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+          journal.execute('DELETE FROM $table WHERE $where', key);
         }
-      }
-      pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
-        if (replay()) break;
       }
       journal.execute('COMMIT');
     });
+  }
+
+  // A damaged file stays intact under the isolation lock while readable
+  // confirmations pass through the same authorization and ordering as usual.
+  bool _replayOriginals(Database journal, {
+    String? throughId, bool salvaging = false, Set<String> pendingEarlierScreenIds = const {},
+    List<(String, List<Object?>)>? invalidReplyKeys,
+  }) {
+    final current = archive;
+    final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+    final tracked = tables.contains('original_receipt_order');
+    SqliteException? unreadable;
+    var canIsolate = true;
+    late final recoveredSequences = _readOriginalSequences(journal);
+    final candidates = <({String table, String message, int? sequence, int? Function() pendingTime, int position, bool Function() replay, bool Function() valid})>[];
+    for (final (table, apply) in [
+      ('shown_screen_lines', _replayShownScreenLine),
+      ('completed_chat_replies', (MemoryRow current, Row row) =>
+          _replayCompletedChatReply(current, row, onMissingDispatch: (since) {
+            // Keep a damaged journal for dispatch evidence within the recovery window.
+            if (_now() - since < Duration.millisecondsPerDay) canIsolate = false;
+          })),
+      ('confirmed_host_replies', _replayHostReply),
+    ]) {
+      if (!tables.contains(table)) continue;
+      final order = tracked ? 'o.rowid' : 'NULL';
+      final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
+      Iterable<Row> rows;
+      var readBySlot = false;
+      try {
+        rows = journal.select(
+          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+          [current['id']],
+        );
+      } on SqliteException catch (error) {
+        if (!_damagedJournal(error)) rethrow;
+        unreadable ??= error;
+        // Fetch the receipt directly and recover its order from the separate table.
+        readBySlot = true;
+        rows = _readableUsageRows(journal, table, includeSlot: true).where((row) =>
+            row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
+      }
+      for (final row in rows) {
+        bool valid() => readBySlot || _verifiedOriginalRow(table, row);
+        if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
+            pendingEarlierScreenIds.contains(row['source_id'])) {
+          if (valid()) canIsolate = false;
+          continue;
+        }
+        bool replay() {
+          _replayingTranscript = true;
+          try {
+            // A completed main write stays visible even if its receipt copy cannot be removed yet.
+            final settled = apply(current, row);
+            if (settled == null && invalidReplyKeys != null && table != 'shown_screen_lines' &&
+                _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+              invalidReplyKeys.add((table, [current['id'], row['request_id'], row['source_id']]));
+            }
+            if (!salvaging && unreadable == null && settled != null) {
+              _deleteReplayedReceipt(journal, true, settled);
+            }
+          } finally {
+            _replayingTranscript = false;
+          }
+          // A live callback may be saving this very receipt. Subsequent
+          // confirmations still belong to their own future opportunity.
+          return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+              : "reply:${row['source_id']}:${row['request_id']}");
+        }
+        final int? sequence;
+        if (readBySlot) {
+          sequence = tracked ? recoveredSequences[(table, row['receipt_slot'] as int)] : null;
+        } else {
+          sequence = row['receipt_sequence'] as int?;
+        }
+        final message = table == 'shown_screen_lines' ? '${row['source_id']}' : "reply:${row['source_id']}:${row['request_id']}";
+        int? pendingTime() {
+          final ready = switch (table) {
+            'confirmed_host_replies' => _hostReplySource(current, row) != null,
+            'completed_chat_replies' => _completedReplySource(current, row)?['sent_at_ms'] != null,
+            _ => row['cutoff'] == current['history_after_seq'] && _hasMemoryCharacter(row['character_id'] as String?),
+          };
+          return ready ? row['said_at'] as int : null;
+        }
+        candidates.add((table: table, message: message, sequence: sequence, pendingTime: pendingTime,
+            position: candidates.length, replay: replay, valid: valid));
+      }
+    }
+    var useTableOrder = false;
+    if (unreadable != null) {
+      candidates.removeWhere((receipt) => !receipt.valid());
+      // A copy whose message is already archived or forgotten appends nothing,
+      // so it cannot make the order of the remaining receipts ambiguous.
+      final unsettled = candidates.where((receipt) => _db.select(
+          'SELECT 1 FROM memory_messages WHERE id=? UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=?',
+          [receipt.message, receipt.message]).isEmpty).toList();
+      if (unsettled.any((receipt) => receipt.sequence == null)) {
+        // Both the ordinary and fallback queries visit one table in rowid order.
+        // That order has no meaning across two different receipt tables.
+        if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
+          if (tracked) {
+            // Its original sequence may become readable on the next pass.
+            if (!salvaging) throw unreadable;
+            return false;
+          }
+          // Legacy journals only recorded table-local insertion order. Merge by
+          // speech time without reversing that order if the wall clock went back.
+          final latest = <String, int>{};
+          final times = <int, int>{};
+          for (final receipt in unsettled) {
+            final saidAt = receipt.pendingTime();
+            if (saidAt == null) continue;
+            final time = math.max(latest[receipt.table] ?? 0, saidAt);
+            latest[receipt.table] = time;
+            times[receipt.position] = time;
+          }
+          candidates.sort((a, b) {
+            final byTime = (times[a.position] ?? -1).compareTo(times[b.position] ?? -1);
+            return byTime != 0 ? byTime : a.position.compareTo(b.position);
+          });
+        }
+        useTableOrder = true;
+      }
+    }
+    final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
+    if (!useTableOrder) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
+    final ordered = (useTableOrder ? candidates :
+        candidates.where((receipt) => receipt.sequence == null).followedBy(recorded)).iterator;
+    while (ordered.moveNext()) {
+      if (ordered.current.replay()) {
+        if (ordered.moveNext()) return false;
+        break;
+      }
+    }
+    // Preserve the read snapshot even when a peer writer prevents isolation.
+    // The exclusive pass checks again for confirmations committed in between.
+    if (unreadable != null && !salvaging) throw unreadable;
+    return canIsolate;
   }
 
   // NULL identifies requests with no dispatch observation. For every other
@@ -681,6 +843,12 @@ class CompanionMemoryStore {
   static const _sharedBudgetRows = "category!='chat' AND state!='released'";
 
   final Database _db;
+  bool _hostUsageAwaitingImport = false;
+  StreamSubscription<_HostUsageWrite>? _hostUsageSubscription;
+  /// A sibling persisted a Host observation for this archive's next replay.
+  void Function()? onParkedHostChatUsage;
+  /// A sibling replayed Host usage into the shared main archive.
+  void Function()? onHostChatUsageImported;
   late final String _mainFile =
       _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
@@ -693,6 +861,8 @@ class CompanionMemoryStore {
   SqliteException? _originalRecoveryFailure;
   bool _replayingTranscript = false;
   final _settledReceiptCleanup = <_ReplayedReceipt>{};
+  // Mixed journals have separate replay passes for Host and phone receipts.
+  final _settledDamagedCopies = <(String, Object?)>{};
   Set<String> Function()? _pendingEarlierPhoneScreens;
 
   /// At publication of a new Full room, leave its earlier phone screens to
@@ -721,6 +891,10 @@ class CompanionMemoryStore {
 
   void close() {
     _pendingEarlierPhoneScreens = null;
+    _hostUsageSubscription?.cancel();
+    onParkedHostChatUsage = null;
+    onHostChatUsageImported = null;
+    _parkUnwrittenHostUsage();
     invalidateRawErase();
     _controlRevisionQuery?.close();
     _db.close();
@@ -927,11 +1101,47 @@ class CompanionMemoryStore {
     );
   }
 
+  void _installLegacyReadGuards() {
+    // A v24 process may have opened this file before the upgrade. Its original
+    // import creates the card and topic before writing their migration mapping.
+    for (final (name, event) in [('insert', 'INSERT'), ('update', 'UPDATE OF cleanup_read_revision,cleanup_state')]) {
+      _db.execute('''
+        DROP TRIGGER IF EXISTS memory_legacy_read_$name;
+        CREATE TRIGGER IF NOT EXISTS memory_legacy_read_guard_$name BEFORE $event ON memory_migrations
+        WHEN NOT EXISTS (SELECT 1 FROM memory_legacy_reads
+          WHERE legacy_store_id=NEW.legacy_store_id AND read_revision=NEW.cleanup_read_revision)
+        BEGIN
+          SELECT RAISE(ROLLBACK,'Stale complete legacy memory read')
+            WHERE NEW.cleanup_read_revision < (SELECT read_revision FROM memory_legacy_reads
+              WHERE legacy_store_id=NEW.legacy_store_id);
+          INSERT OR REPLACE INTO memory_legacy_reads(legacy_store_id,read_revision)
+            VALUES(NEW.legacy_store_id,NEW.cleanup_read_revision);
+        END
+      ''');
+    }
+  }
+
+  // A complete list also speaks for entries that have never had a mapping.
+  // Record its generation in the same transaction as its import or absence check.
+  bool _acceptLegacyRead(CompanionMigrationSnapshot snapshot) {
+    final prior = _db.select(
+      'SELECT read_revision FROM memory_legacy_reads WHERE legacy_store_id=?',
+      [snapshot.storeId],
+    ).firstOrNull?['read_revision'] as int?;
+    if (prior != null && prior >= snapshot.revision) return prior == snapshot.revision;
+    _db.execute('''
+      INSERT INTO memory_legacy_reads(legacy_store_id,read_revision) VALUES(?,?)
+      ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=excluded.read_revision
+    ''', [snapshot.storeId, snapshot.revision]);
+    return true;
+  }
+
   /// Returns IDs whose original source fingerprint matches this complete read.
   /// A newer source revision can re-prove unchanged cards after partial cleanup.
   /// Reality needs separate evidence; a legacy manual/pinned label is not it.
   List<String> importLegacy(CompanionMigrationSnapshot snapshot, {Set<String> realityKnownIds = const {}}) =>
       _transaction(() {
+        if (!_acceptLegacyRead(snapshot)) return const <String>[];
         final cleanup = <String>[];
         final realIds = realityKnownIds.map((id) => id.toLowerCase()).toSet();
         var changed = false;
@@ -1031,6 +1241,8 @@ class CompanionMemoryStore {
         LEFT JOIN memory_cards c ON c.id = m.local_card_id
         WHERE m.legacy_store_id = ? AND m.legacy_card_id = ? AND m.cleanup_read_revision = ?
           AND m.cleanup_state = 'pending' AND m.source_fingerprint = ?
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=m.legacy_store_id AND r.read_revision>m.cleanup_read_revision)
       ''',
         [snapshot.storeId, id.toLowerCase(), snapshot.revision, _legacyFingerprint(snapshot.storeId, memory)],
       );
@@ -1053,6 +1265,8 @@ class CompanionMemoryStore {
         UPDATE memory_migrations SET cleanup_state = 'done'
         WHERE legacy_store_id = ? AND legacy_card_id = ? AND cleanup_read_revision = ?
           AND cleanup_state = 'pending' AND source_fingerprint IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=memory_migrations.legacy_store_id AND r.read_revision>memory_migrations.cleanup_read_revision)
       ''',
             [legacyStoreId.toLowerCase(), id.toLowerCase(), expectedReadRevision],
           );
@@ -1062,6 +1276,7 @@ class CompanionMemoryStore {
   /// A complete source read can prove absence even for a pre-v5 mapping without
   /// a fingerprint. An older read cannot erase a more recent pending observation.
   void finishMissingLegacyCleanup(CompanionMigrationSnapshot snapshot) => _transaction(() {
+    if (!_acceptLegacyRead(snapshot)) return;
     final present = snapshot.memories.map((memory) => memory.id.toLowerCase()).toSet();
     final rows = _db.select(
       '''
@@ -1148,11 +1363,13 @@ class CompanionMemoryStore {
         id.length > 8 && id.indexOf(':', 8) < 0;
     final pendingEarlier = unboundPhone && !_replayingTranscript
         ? _pendingEarlierPhoneScreens?.call() ?? const <String>{} : const <String>{};
-    if (!_replayingTranscript && (_originalRecoveryFailure != null ||
-        _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId))) {
+    final probe = _replayingTranscript ? _TranscriptProbe.clear : _originalRecoveryFailure != null
+        ? _TranscriptProbe.pending : _probeTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId);
+    if (probe.needsReplay) {
       _pollingRecoveryJournal = true;
       try {
-        _retryDeferredScreenUsage(recoverOriginals: true, throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
+        _retryDeferredScreenUsage(recoverOriginals: true, observedOriginal: probe == _TranscriptProbe.pending,
+            throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
       } finally {
         _pollingRecoveryJournal = false;
       }
@@ -1230,6 +1447,18 @@ class CompanionMemoryStore {
     });
   }
 
+  // A damaged storage type can still have the original UTF-8 bytes. Use
+  // them only when an explicit edit needs the preceding revision's wording.
+  String? _textBeforeEdit(Object? stored) {
+    if (stored is String) return stored;
+    if (stored is! Uint8List) return null;
+    try {
+      return utf8.decode(stored);
+    } on FormatException {
+      return null;
+    }
+  }
+
   MemoryRow editMessage({required String id, required int expectedSourceRev, required String text}) {
     _messageText(text);
     return _transaction(() {
@@ -1245,7 +1474,8 @@ class CompanionMemoryStore {
             SELECT 1 FROM memory_events WHERE state='superseded' AND reason='edited_to_excluded'
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
-      final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
+      final oldText = _textBeforeEdit(rows.single['text']);
+      final equivalentText = oldText != null && normalizeMemoryText(oldText) == normalizeMemoryText(text);
       // A completed extraction can still lose its pending daily use on opt-out.
       final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
       final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
@@ -1254,6 +1484,7 @@ class CompanionMemoryStore {
         ..remove('extraction_reason')
         ..remove('excluded_facts');
       if (previous['text'] == text) return Map<String, Object?>.from(previous);
+      previous['text'] = oldText;
       final at = _checkedNow();
       final sequence = _sequence();
       _removeSourceGroups(id, expectedSourceRev);
@@ -1268,10 +1499,10 @@ class CompanionMemoryStore {
       final excluded = [
         for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
           if (_editedSourceExclusion(previous, text, fact) case final edited?)
-            _saveLineBreakSpans(text, expectedSourceRev + 1, edited),
+            _saveSourceSpans(previous, text, expectedSourceRev + 1, edited),
       ];
       final fullyExcluded = excluded.isNotEmpty &&
-          _remainingSourceQuotes(text, excluded, expectedSourceRev + 1).isEmpty;
+          _remainingSourceQuotes(previous, text, excluded, expectedSourceRev + 1).isEmpty;
       // Keep the pending origin of an empty edit, without reopening a source
       // that was already retired when the user made the edit.
       _db.execute("UPDATE memory_events SET state='superseded', reason=? WHERE seq=?", [
@@ -1304,13 +1535,21 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  MemoryRow _modelMessage(Row row) => {
+    ...row,
+    if (isCompanionScreenMemorySource(row)) 'text': companionScreenLineWords(row['text']! as String),
+  };
+
   /// The current words for an already selected screen original still in this archive's history.
   String? screenLineTextForDelivery(String id, {required String archiveId}) {
     final rows = _db.select('''
       SELECT m.text FROM memory_messages m JOIN memory_archive a ON a.id=?
       WHERE m.id=? AND m.role='assistant' AND m.scope='real' AND m.first_seq>a.history_after_seq
     ''', [archiveId, id]);
-    return rows.isEmpty ? null : rows.single['text'] as String;
+    final text = rows.firstOrNull?['text'];
+    if (text is! String) return null;
+    final words = companionScreenLineWords(text);
+    return words.isEmpty ? null : words;
   }
 
   /// The latest eight unbound screen lines before this first Host input, in
@@ -1343,11 +1582,62 @@ class CompanionMemoryStore {
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real'
         AND m.first_seq>? AND m.first_seq<?
         AND m.role='assistant' AND substr(m.id,1,8)='screen::' AND length(m.id)>8 AND instr(substr(m.id,9),':')=0
+        AND companion_screen_has_text(m.text)
       ORDER BY m.first_seq DESC LIMIT 8
     ''',
       [sessionId, characterId, after, beforeSeq],
     );
-    return [for (final row in rows.reversed) Map<String, Object?>.from(row)];
+    return [for (final row in rows.reversed) _modelMessage(row)];
+  }
+
+  /// A later user submission in the same recorded conversation bounds the
+  /// presentation time after a clock rollback. Keep transcript clocks intact.
+  /// [rows] comes from modelMessages for this phone session and character.
+  Map<String, int> screenHistoryTimeBounds(List<MemoryRow> rows) {
+    final screens = rows.where(isCompanionScreenMemorySource).toList();
+    if (screens.isEmpty) return const {};
+    final ids = [for (final row in screens) row['id']! as String];
+    final hosts = {
+      for (final row in _db.select(
+        'SELECT message_id,host_key FROM memory_message_hosts WHERE message_id IN (SELECT value FROM json_each(?))',
+        [jsonEncode(ids)],
+      ))
+        row['message_id'] as String: row['host_key'] as String,
+    };
+    final latest = screens.map((row) => row['said_at_utc']! as int).reduce(math.max);
+    final users = _db.select('''
+      SELECT m.id,m.first_seq,m.said_at_utc,h.host_key FROM memory_messages m
+      LEFT JOIN memory_message_hosts h ON h.message_id=m.id
+      WHERE m.session_id=? AND m.character_id IS ? AND m.first_seq>? AND m.said_at_utc<?
+        AND m.scope='real' AND m.role='user' AND substr(m.id,1,5)='user:'
+      ORDER BY m.first_seq DESC
+    ''', [screens.first['session_id'], screens.first['character_id'], screens.first['first_seq'], latest]);
+    // IDs have a final unique component. Host session names may contain
+    // colons; two different Hosts may also use the very same session name.
+    (String?, String)? conversation(String id, int prefixLength, String? host) {
+      final end = id.lastIndexOf(':');
+      if (end < prefixLength || end == id.length - 1) return null;
+      final name = id.substring(prefixLength, end);
+      if (name.isNotEmpty && host == null) return null;
+      return (host, name);
+    }
+    final earliest = <(String?, String), int>{};
+    final result = <String, int>{};
+    var next = 0;
+    for (final screen in screens.reversed) {
+      while (next < users.length && (users[next]['first_seq'] as int) > (screen['first_seq']! as int)) {
+        final user = users[next++];
+        final key = conversation(user['id'] as String, 'user:'.length, user['host_key'] as String?);
+        if (key != null) {
+          final at = user['said_at_utc'] as int;
+          earliest[key] = math.min(earliest[key] ?? at, at);
+        }
+      }
+      final id = screen['id']! as String;
+      final bound = earliest[conversation(id, 'screen:'.length, hosts[id])];
+      if (bound != null && bound < (screen['said_at_utc']! as int)) result[id] = bound;
+    }
+    return result;
   }
 
   /// Revisions written since the observer's last sample, including a screen
@@ -1416,7 +1706,7 @@ class CompanionMemoryStore {
       ORDER BY first_seq ASC
     ''', [characterId, hostSessionId, prefix, 'screen:$hostSessionId;', length, length + 1,
       characterId, phoneSessionId, phoneAfterSeq]);
-    return [for (final row in rows) Map<String, Object?>.from(row)];
+    return [for (final row in rows) if (row['text'] is String) Map<String, Object?>.from(row)];
   }
 
   /// Model history is scoped before LIMIT. A missing installed character does
@@ -1490,7 +1780,7 @@ class CompanionMemoryStore {
       }
     }
     if (forModel) {
-      where.add("m.scope='real' AND m.first_seq>?");
+      where.add("m.scope='real' AND m.first_seq>? AND $_conversationText");
       values.add(archive['history_after_seq']);
     }
     // The chronological index would scan old chat just to avoid sorting this short time window.
@@ -1506,12 +1796,14 @@ class CompanionMemoryStore {
     ''',
         [...values, ?count],
       );
-      return [for (final row in count == null ? rows : rows.reversed) Map<String, Object?>.from(row)];
+      return [
+        for (final row in count == null ? rows : rows.reversed)
+          forModel ? _modelMessage(row) : Map<String, Object?>.from(row),
+      ];
     }
 
     if (screenLimit == null) return read(limit);
-    const screen = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
-    return [...read(limit, kind: 'NOT ($screen)'), ...read(screenLimit, kind: screen)]
+    return [...read(limit, kind: 'NOT ($_screenMessage)'), ...read(screenLimit, kind: _screenMessage)]
       ..sort((a, b) => (a['first_seq']! as int).compareTo(b['first_seq']! as int));
   }
 
@@ -2103,7 +2395,7 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            (_excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty ||
+            (_sourceHasSpokenFact(source, card) ||
                 _screenDetailContainsFact(source, card)))) {
           sources.add(source['id'] as String);
         }
@@ -2144,8 +2436,7 @@ class CompanionMemoryStore {
       ''', [jsonEncode(sources.toList())])) {
         final scoped = rootCards.where((card) =>
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?)).toList();
-        final spoken = scoped.where((card) =>
-            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty).toSet();
+        final spoken = scoped.where((card) => _sourceHasSpokenFact(source, card)).toSet();
         final matched = scoped.where((card) => spoken.contains(card) || _screenDetailContainsFact(source, card));
         if (matched.isEmpty) continue;
         final previousExclusions = {
@@ -2155,7 +2446,7 @@ class CompanionMemoryStore {
         final excluded = {
           ...previousExclusions,
           for (final card in matched)
-            card['text'] as String: _saveLineBreakSpans(source['text'] as String, source['source_rev'] as int, {
+            card['text'] as String: _saveSourceSpans(source, source['text'] as String, source['source_rev'] as int, {
               if (previousExclusions[card['text']] case final prior? when prior['v19_rev'] == source['source_rev'])
                 ...prior,
               'text': card['text'], 'after_seq': afterSeq,
@@ -2175,7 +2466,7 @@ class CompanionMemoryStore {
                 WHERE card_id=? AND message_id=? AND direct_source_rev=? LIMIT 1
               ''', [card['id'], source['id'], source['source_rev']]).isNotEmpty));
         if (source['state'] == 'pending' &&
-            !unmappedRoot && _remainingSourceQuotes(source['text'] as String, excluded.values, source['source_rev'] as int).isNotEmpty) {
+            !unmappedRoot && _remainingSourceQuotes(source, source['text'] as String, excluded.values, source['source_rev'] as int).isNotEmpty) {
           sources.remove(source['id']);
           _db.execute('UPDATE memory_events SET batch_id=NULL WHERE seq=?', [source['event_seq']]);
         }
@@ -2369,17 +2660,38 @@ class CompanionMemoryStore {
 
   static final _hardLineBreak = RegExp(r'[\v\f\u2028\u2029]');
 
-  // Older readers already understand revision-bound UTF-16 ranges. Supply
-  // only the additional matches they lose by treating these breaks as spaces.
-  MemoryRow _saveLineBreakSpans(String text, int sourceRev, MemoryRow fact) {
-    if (!_hardLineBreak.hasMatch(text)) return fact;
-    final words = fact['text'] as String;
-    final older = _excludedFactSpans(text.replaceAll(_hardLineBreak, ' '), words).toSet();
-    final current = _excludedFactSpans(text, words).toSet();
-    final extra = current.difference(older);
-    if (fact['legacy_clauses'] != false) {
-      // After an edit, readers with either clause rule can mask this revision.
-      extra.addAll(older.difference(current));
+  bool _sourceHasSpokenFact(MemoryRow source, MemoryRow card) {
+    final text = source['text'];
+    if (text is! String) return false;
+    return _excludedFactSpans(text, card['text'] as String).isNotEmpty ||
+        _displayedFactSpans(source, text, card).isNotEmpty;
+  }
+
+  // Match on the displayed words, then mask their original UTF-16 range.
+  // User input and ordinary assistant messages still treat brackets literally.
+  Iterable<({int start, int end})> _displayedFactSpans(MemoryRow source, String text, MemoryRow fact,
+      {bool stored = false}) sync* {
+    if (!isCompanionScreenMemorySource(source) || (!text.contains('[') && !text.contains('【'))) return;
+    final units = List<int>.generate(text.length, (i) => i);
+    final shown = _screenLineWords(text, units);
+    if (shown == text || shown.isEmpty) return;
+    final matches = stored ? _recordedFactSpans(shown, fact) : _excludedFactSpans(shown, fact['text'] as String);
+    for (final match in matches) {
+      yield (start: units[match.start], end: units[match.end - 1] + 1);
+    }
+  }
+
+  // Older readers understand these revision-bound ranges. Recompute the
+  // trailing ranges after an edit, keeping any real historical v19 ranges.
+  MemoryRow _saveSourceSpans(MemoryRow source, String text, int sourceRev, MemoryRow fact) {
+    final extra = _displayedFactSpans(source, text, fact, stored: true).toSet();
+    if (extra.isNotEmpty) extra.removeAll(_recordedFactSpans(text, fact));
+    if (_hardLineBreak.hasMatch(text)) {
+      final words = fact['text'] as String;
+      final older = _excludedFactSpans(text.replaceAll(_hardLineBreak, ' '), words).toSet();
+      final current = _excludedFactSpans(text, words).toSet();
+      extra.addAll(current.difference(older));
+      if (fact['legacy_clauses'] != false) extra.addAll(older.difference(current));
     }
     if (extra.isEmpty) return fact;
     final prior = _v19Spans(fact, sourceRev);
@@ -2401,8 +2713,8 @@ class CompanionMemoryStore {
           ..['v19_spans'] = _v19Spans(fact, previous['source_rev'] as int).take(start).toList();
     }
     final oldRanges = _v19Spans(fact, previous['source_rev'] as int);
-    if (oldRanges.isNotEmpty) {
-      final raw = previous['text'] as String;
+    final raw = previous['text'];
+    if (oldRanges.isNotEmpty && raw is String) {
       final old = normalizeMemoryText(raw), edited = normalizeMemoryText(text);
       // The same normalized occurrence can have different UTF-16 offsets
       // after a whitespace-only edit. Keep the new raw offsets on the event.
@@ -2424,7 +2736,9 @@ class CompanionMemoryStore {
         suffix++;
       }
       for (final range in oldRanges) {
-        final span = normalizedSpan(raw, range.first as int, range.last as int);
+        final from = range.first as int, to = range.last as int;
+        if (from < 0 || to <= from || to > raw.length) continue;
+        final span = normalizedSpan(raw, from, to);
         final start = span.start, end = span.end;
         int? at;
         if (end <= prefix) {
@@ -2461,7 +2775,9 @@ class CompanionMemoryStore {
       if (kept.isNotEmpty) return {...fact, 'v19_rev': (previous['source_rev'] as int) + 1, 'v19_spans': kept};
     }
     if (fact.containsKey('v19_spans')) fact = Map.of(fact)..remove('v19_rev')..remove('v19_spans');
-    return _recordedFactSpans(text, fact).isNotEmpty || _screenDetailContainsFact(previous, fact, stored: true) ? fact : null;
+    return _recordedFactSpans(text, fact).isNotEmpty ||
+            _displayedFactSpans(previous, text, fact, stored: true).isNotEmpty ||
+            _screenDetailContainsFact(previous, fact, stored: true) ? fact : null;
   }
 
   // An older writer can copy the whole entry into a new source revision.
@@ -2469,21 +2785,66 @@ class CompanionMemoryStore {
   List<List<Object?>> _v19Spans(MemoryRow fact, int sourceRev) =>
       fact['v19_rev'] == sourceRev ? (fact['v19_spans'] as List).cast<List<Object?>>() : const [];
 
+  List<({int start, int end})> _excludedSourceRanges(
+    MemoryRow source, String text, Iterable<MemoryRow> excluded, int sourceRev,
+  ) => [
+    for (final fact in excluded) ...[
+      ..._recordedFactSpans(text, fact),
+      ..._displayedFactSpans(source, text, fact, stored: true),
+      for (final range in _v19Spans(fact, sourceRev))
+        (start: range.first as int, end: range.last as int),
+    ],
+  ]..sort((a, b) => a.start.compareTo(b.start));
+
+  static final _quoteContent = RegExp(r'[^\p{P}\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true);
+
+  // Displayed words may cross a stage mark. A stored proof must be made of
+  // contiguous original units, and neither can cross a forgotten spoken word.
+  ({List<String> lines, List<String> quotes}) _screenSourceParts(
+    MemoryRow source, String raw, Iterable<MemoryRow> excluded, int rev,
+  ) {
+    final lines = <String>[], quotes = <String>[];
+    final units = List<int>.generate(raw.length, (i) => i);
+    final words = _screenLineWords(raw, units);
+    final masks = _excludedSourceRanges(source, raw, excluded, rev);
+    void keep(int start, int end) {
+      final line = words.substring(start, end).trim();
+      if (line.isEmpty || (excluded.isNotEmpty && !_quoteContent.hasMatch(line))) return;
+      lines.add(line);
+      var from = start;
+      for (var i = start + 1; i <= end; i++) {
+        if (i < end && units[i] == units[i - 1] + 1) continue;
+        final quote = raw.substring(units[from], units[i - 1] + 1).trim();
+        if (quote.isNotEmpty) quotes.add(quote);
+        from = i;
+      }
+    }
+
+    var start = 0, mask = 0;
+    for (var i = 0; i < words.length; i++) {
+      while (mask < masks.length && masks[mask].end <= units[i]) {
+        mask++;
+      }
+      if (mask < masks.length && masks[mask].start <= units[i]) {
+        if (start < i) keep(start, i);
+        start = i + 1;
+      }
+    }
+    if (start < words.length) keep(start, words.length);
+    return (lines: lines, quotes: quotes);
+  }
+
   // The retained pieces are contiguous original quotes; their display join is not itself proof.
-  List<String> _remainingSourceQuotes(String text, Iterable<MemoryRow> excluded, int sourceRev) {
+  List<String> _remainingSourceQuotes(MemoryRow source, String text, Iterable<MemoryRow> excluded, int sourceRev) {
     if (excluded.isEmpty) return [text];
-    final spans = [
-      for (final fact in excluded) ...[
-        ..._recordedFactSpans(text, fact),
-        for (final range in _v19Spans(fact, sourceRev))
-          (start: range.first as int, end: range.last as int),
-      ],
-    ]
-      ..sort((a, b) => a.start.compareTo(b.start));
+    if (isCompanionScreenMemorySource(source)) {
+      return _screenSourceParts(source, text, excluded, sourceRev).quotes;
+    }
+    final spans = _excludedSourceRanges(source, text, excluded, sourceRev);
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
-      if (RegExp(r'[^\p{P}\s]', unicode: true).hasMatch(quote)) quotes.add(quote);
+      if (_quoteContent.hasMatch(quote)) quotes.add(quote);
     }
     var cursor = 0;
     for (final span in spans) {
@@ -2494,19 +2855,53 @@ class CompanionMemoryStore {
     return quotes;
   }
 
+  bool _hasEmptyExcludedQuotes(MemoryRow source) => (source['quote_parts'] as List?)?.isEmpty == true;
+
   MemoryRow _memorySourceView(MemoryRow source) {
     final excluded = _sourceExcludedFacts(source);
-    if (excluded.isEmpty) return Map<String, Object?>.from(source);
-    final raw = _db.select('SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [
-      source['id'], source['source_rev'],
-    ]).single['text'] as String;
-    final quotes = _remainingSourceQuotes(raw, excluded, source['source_rev'] as int);
-    final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    final screen = isCompanionScreenMemorySource(source);
+    if (!screen && excluded.isEmpty) return Map.of(source);
+    final rev = source['source_rev'] as int;
+    final raw = excluded.isEmpty ? source['text'] as String : _db.select(
+      'SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev],
+    ).single['text'] as String;
+    if (excluded.isEmpty && companionScreenLineWords(raw) == raw) return Map.of(source);
+    final view = Map<String, Object?>.from(source);
+    if (screen) {
+      final parts = _screenSourceParts(source, raw, excluded, rev);
+      view['text'] = parts.lines.join('\n');
+      view['quote_parts'] = parts.quotes;
+    } else {
+      final quotes = _remainingSourceQuotes(source, raw, excluded, rev);
+      view['text'] = quotes.join('\n');
+      view['quote_parts'] = quotes;
+    }
     for (final key in ['screen_saw', 'screen_app_label']) {
       final detail = source[key];
       if (detail is String && excluded.any((fact) => _screenDetailHas(detail, fact, stored: true))) view.remove(key);
     }
     return view;
+  }
+
+  // Only words that actually appeared on the screen can confirm a forgotten
+  // fact again. Mask the displayed units of the whole original: a cut through
+  // a hidden mark cannot turn the rest of its label into a new sentence.
+  Iterable<String> _restatementQuotes(MemoryRow source) sync* {
+    if (!isCompanionScreenMemorySource(source)) {
+      final view = _memorySourceView(source);
+      yield* view['quote_parts'] as List<String>? ?? [view['text'] as String];
+      return;
+    }
+    final rev = source['source_rev'] as int;
+    final raw = _db.select('SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev])
+        .firstOrNull?['text'];
+    if (raw is! String) return;
+    final excluded = _sourceExcludedFacts(source);
+    if (excluded.isEmpty) {
+      yield companionScreenLineWords(raw);
+      return;
+    }
+    yield* _screenSourceParts(source, raw, excluded, rev).lines;
   }
 
   bool _sourcesExcludeFact(String text, Iterable<MemoryRow> sources) {
@@ -2517,9 +2912,7 @@ class CompanionMemoryStore {
       // A later independent original may explicitly supply the fact again.
       final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
-        final view = _memorySourceView(source);
-        final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
-        return quotes.any((quote) => _excludedFactSpans(quote, fact['text'] as String).isNotEmpty);
+        return _restatementQuotes(source).any((quote) => _excludedFactSpans(quote, fact['text'] as String).isNotEmpty);
       });
       if (!restated) return true;
     }
@@ -2718,6 +3111,18 @@ class CompanionMemoryStore {
     int Function(List<MemoryRow> sources, List<MemoryRow> cards)? estimateInputTokens,
   }) => _transaction(() {
     final at = _checkedNow();
+    // A previous version could archive and queue speech made only of format
+    // controls. Keep the original editable, but never spend a model turn on it.
+    _db.execute('''
+      UPDATE memory_events SET state='skipped',batch_id=NULL,
+        reason=CASE WHEN (SELECT typeof(text) FROM memory_messages WHERE id=memory_events.message_id)='text'
+          THEN 'empty_screen_line' ELSE 'unreadable_screen_text' END
+      WHERE seq IN (
+        SELECT e.seq FROM memory_events e JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
+        WHERE e.state='pending' AND $_screenMessage AND NOT companion_screen_has_text(m.text)
+      )
+    ''');
+    _advanceCursor();
     for (final claim in _db.select('SELECT * FROM memory_batches')) {
       final restored = _restoreBatch(claim, at);
       if (restored != null &&
@@ -2728,7 +3133,6 @@ class CompanionMemoryStore {
       }
       _dropBatch(claim['id'] as String);
     }
-    _advanceCursor();
     final pending = _db.select('''
       SELECT m.*,e.queued_at_ms,e.format_failures FROM memory_events e JOIN memory_messages m
         ON m.id=e.message_id AND m.source_rev=e.source_rev AND m.event_seq=e.seq
@@ -2765,6 +3169,13 @@ class CompanionMemoryStore {
       final source = _memorySourceView(row)
         ..remove('queued_at_ms')
         ..remove('format_failures');
+      // An older writer may have queued a quotation that now has no evidence.
+      if (_hasEmptyExcludedQuotes(source)) {
+        _db.execute("UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL WHERE seq=?", [
+          source['event_seq'],
+        ]);
+        continue;
+      }
       if (size([source], const []) > memoryBatchInputTokens) {
         _db.execute("UPDATE memory_events SET state='skipped',reason='input_too_long' WHERE seq=?", [
           source['event_seq'],
@@ -2813,12 +3224,12 @@ class CompanionMemoryStore {
           row['scope'] != 'real') {
         return null;
       }
-      sources.add(
-        _memorySourceView(row)
-          ..remove('claim_state')
-          ..remove('claim_rev')
-          ..remove('claim_seq'),
-      );
+      final source = _memorySourceView(row)
+        ..remove('claim_state')
+        ..remove('claim_rev')
+        ..remove('claim_seq');
+      if (_hasEmptyExcludedQuotes(source)) return null;
+      sources.add(source);
     }
     return sources;
   }
@@ -4920,7 +5331,7 @@ class CompanionMemoryStore {
 
   int _supportedSchemaVersion() {
     final version = _db.userVersion;
-    if (version > 24) {
+    if (version > 25) {
       throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
     }
     return version;

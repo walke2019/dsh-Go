@@ -7797,6 +7797,56 @@ class L10nZh extends L10n {
   String get companionSpeechPullHint => '下拉看对话记录';
 
   @override
+  String get companionBindSessionTitle => '绑定已有会话';
+
+  @override
+  String get companionBindSessionHint => '切回之前留在主机上的伙伴小屋对话';
+
+  @override
+  String get companionBindSessionSheetHint => '显示这台主机上原有的伙伴小屋对话（含已归档）。';
+
+  @override
+  String get companionBindSessionDisconnected => '现在连不上主机，连上以后再选吧。';
+
+  @override
+  String get companionBindSessionLoading => '正在查找伙伴小屋会话…';
+
+  @override
+  String get companionBindSessionEmpty => '这台主机上没有其他可绑定的伙伴小屋会话。';
+
+  @override
+  String get companionBindSessionLoadFailed => '暂时读不到主机上的会话列表，稍后再试。';
+
+  @override
+  String get companionBindSessionCurrent => '当前绑定';
+
+  @override
+  String get companionBindSessionArchived => '已归档';
+
+  @override
+  String get companionBindSessionConfirmTitle => '绑定这段对话？';
+
+  @override
+  String companionBindSessionConfirmBody(String title) {
+    return '小屋会切到「$title」继续聊，当前对话会归档保留在主机上。若你曾让她忘过某些事，旧对话里原本说过的内容仍会留着。';
+  }
+
+  @override
+  String get companionBindSessionConfirmAction => '绑定';
+
+  @override
+  String get companionBindSessionDone => '已经切回这段对话啦。';
+
+  @override
+  String get companionBindSessionUnsupported => '这台主机的引擎版本太旧，先升级主机再绑定旧会话吧。';
+
+  @override
+  String get companionBindSessionInUse => '这段对话正绑在另一位伙伴身上。';
+
+  @override
+  String get companionBindSessionFailed => '没绑上，稍后再试一次。';
+
+  @override
   String get automaticDiagnosticsRecover => '恢复本地记录';
 
   @override
@@ -11563,6 +11613,140 @@ class L10nZh extends L10n {
   String get stargazerSwitchAccount => '切换 GitHub 账号';
 
   @override
+  String get whaleIslandTitle => '鲸屿 · 3D 盒庭';
+
+  @override
+  String whaleIslandNumberedTitle(int serialNo) {
+    return '第 $serialNo 号鲸屿';
+  }
+
+  @override
+  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
+
+  @override
+  String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
+
+  @override
+  String whaleIslandVerifyNowSignedIn(String login) {
+    return '已点过 Star？立即核验 @$login';
+  }
+
+  @override
+  String get whaleIslandVerifyNowConnect => '已点过 Star？连接 GitHub 立即领取';
+
+  @override
+  String get whaleIslandReturnGuideSignedIn => '点完 Star 切回应用，将自动为你核验并刻上专属编号';
+
+  @override
+  String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
+
+  @override
+  String whaleIslandDaysTogether(int days) {
+    return '同行 $days 天';
+  }
+
+  @override
+  String get whaleIslandMoodNight => '深夜';
+
+  @override
+  String get whaleIslandMoodSunset => '落日';
+
+  @override
+  String get whaleIslandMoodMorning => '清晨';
+
+  @override
+  String get whaleIslandCamOverview => '全览';
+
+  @override
+  String get whaleIslandCamWhale => '小鲸鱼';
+
+  @override
+  String get whaleIslandCamPlaque => '浮雕铭牌';
+
+  @override
+  String get whaleIslandSyncNumber => '同步鲸屿编号';
+
+  @override
+  String get whaleIslandSyncingNumber => '正在领取全球鲸屿编号…';
+
+  @override
+  String get whaleIslandClaimSyncError => 'Star 已核验成功！鲸屿发号服务暂时未连上，可随时轻点「同步鲸屿编号」补领全球顺号。';
+
+  @override
+  String get whaleIslandClaimUnauthorized => 'GitHub 登录态已失效，请重新连接后同步鲸屿编号。';
+
+  @override
+  String get whaleIslandStageLoading => '正在点亮 3D 鲸屿暖灯…';
+
+  @override
+  String get whaleIslandStageUnavailable => '3D 鲸屿引擎暂时无法加载，可稍后重试。';
+
+  @override
+  String get whaleIslandZeroScopeNote => '零仓库写权限 · 仅核验公开点星状态';
+
+  @override
+  String whaleIslandUnlockCelebration(int serialNo) {
+    return '欢迎回家，第 $serialNo 号鲸屿的主人';
+  }
+
+  @override
+  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
+    return '$claimed 位观星者已入驻 · 下一顺号 NO. $nextSerial';
+  }
+
+  @override
+  String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
+
+  @override
+  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
+
+  @override
+  String get whaleIslandEntryValueUnlit => '点 Star 领取';
+
+  @override
+  String whaleIslandSettingsEntryLit(int serial) {
+    return '第 $serial 号鲸屿 · 进入 360° 盒庭';
+  }
+
+  @override
+  String get whaleIslandStarPromptCardTitle => '点亮 Star，领走你的全球唯一 3D 小屋';
+
+  @override
+  String get whaleIslandStarPromptCardSub => '829,440 种绝版组合 · 专属金属浮雕编号铭牌';
+
+  @override
+  String get whaleIslandStarPromptPreviewBtn => '先逛 3D 小屋';
+
+  @override
+  String get whaleIslandPosterBtn => '海报';
+
+  @override
+  String get whaleIslandPosterTitle => '鲸屿藏品海报';
+
+  @override
+  String get whaleIslandPosterSave => '保存到相册';
+
+  @override
+  String get whaleIslandPosterShare => '分享藏品卡片';
+
+  @override
+  String get whaleIslandPosterSaved => '已保存藏品海报到相册';
+
+  @override
+  String get whaleIslandPosterSaveFailed => '保存失败，可改用系统分享';
+
+  @override
+  String get whaleIslandPosterSubtitle => '829,440 种绝版基因 · 全球唯一顺号藏品';
+
+  @override
+  String get whaleIslandPosterUnlitHint => '未点星预览版 · 点亮 GitHub Star 刻上专属编号';
+
+  @override
+  String whaleIslandGithubIdTag(int id) {
+    return 'ID #$id';
+  }
+
+  @override
   String get iosSaveToFiles => '存到「文件」';
 
   @override
@@ -13253,6 +13437,36 @@ class L10nZh extends L10n {
 
   @override
   String get performanceFluidHint => '弹性回弹、按压光晕、卡片展开成页面。几乎不增加耗电';
+
+  @override
+  String get performanceMotionDetails => '动效细节';
+
+  @override
+  String get performanceMotionDetailsHint => '按需开启渐进模糊、扫光与文字出场';
+
+  @override
+  String get performanceProgressiveBlur => '渐进边缘模糊';
+
+  @override
+  String get performanceProgressiveBlurHint => '顶栏与底栏下方柔和过渡模糊';
+
+  @override
+  String get performanceTextShimmer => '思考文字扫光';
+
+  @override
+  String get performanceTextShimmerHint => '思考与执行状态文字轻柔扫光';
+
+  @override
+  String get performanceTextScramble => '文字乱序出场';
+
+  @override
+  String get performanceTextScrambleHint => '标题与状态切换时字符轻度解码过渡';
+
+  @override
+  String get performanceDynamicToolbar => '弹出工具栏动效';
+
+  @override
+  String get performanceDynamicToolbarHint => '工具栏展开与回落使用弹簧过渡';
 
   @override
   String get performanceFollowMode => '效果跟随性能模式';
@@ -20214,6 +20428,9 @@ class L10nZh extends L10n {
 
   @override
   String get searchKwFluidMotion => '灵动,弹性,回弹,光晕,丝滑';
+
+  @override
+  String get searchKwMotionDetails => '动效细节,渐进模糊,扫光,乱序,工具栏';
 
   @override
   String get searchKwNotifyEnabled => '通知开关,关闭通知';

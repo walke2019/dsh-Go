@@ -670,14 +670,15 @@ class CompanionAgent extends ChangeNotifier {
       if (!_current(run)) return null;
       var messages = messagesFrom(0);
       var input = CompanionAgentInput(system: system, messages: messages, tools: toolJson);
+      final source = ModelSelection(provider: route.provider, model: route.model);
       final requestId = run.memory.store.reserveRequest(
         category: 'chat',
-        provider: route.provider,
-        model: route.model,
+        provider: source.provider,
+        model: source.model,
         inputTokens: estimateTokens(input.json).ceil(),
         outputTokens: 800,
       )!;
-      final request = _CompanionAgentRequest(requestId);
+      final request = _CompanionAgentRequest(requestId, lightModel: source.model);
       run.request = request;
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
@@ -732,12 +733,15 @@ class CompanionAgent extends ChangeNotifier {
             if (route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true &&
                 usage['terminal'] == 'complete' && usage['stop_reason'] == 'end_turn' &&
                 request.text.trim().isNotEmpty && !run.externalNoticeContent && _current(run)) {
-              request.completedReply = (provider: route.provider, model: route.model, usage: usage, saidAt: DateTime.now());
+              request.completedReply = (provider: source.provider, model: source.model, usage: usage, saidAt: DateTime.now());
             }
             try {
               recordUsage(usage);
             } on SqliteException catch (error) {
-              if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+              final readOnly = error.resultCode == SqlError.SQLITE_READONLY;
+              if (!readOnly && error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+                rethrow;
+              }
               // The provider already answered. Let its stream and the reply finish.
               pendingUsage = usage;
               if (request.completedReply != null) {
@@ -745,9 +749,11 @@ class CompanionAgent extends ChangeNotifier {
               } else {
                 run.memory.store.deferScreenUsage(
                   archiveId: run.memory.store.archiveId, requestId: requestId,
-                  provider: route.provider, model: route.model, usage: usage,
+                  provider: source.provider, model: source.model, usage: usage,
                 );
               }
+              // Preserve the returned evidence before reporting the primary write failure.
+              if (readOnly) rethrow;
             }
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
           },
@@ -791,7 +797,7 @@ class CompanionAgent extends ChangeNotifier {
               }, onQueued: () {
                 run.memory.store.deferScreenUsage(
                   archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
-                  provider: route.provider, model: route.model, usage: receipt, notSent: true,
+                  provider: source.provider, model: source.model, usage: receipt, notSent: true,
                 );
               });
             } else if (pendingUsage case final usage?) {
@@ -1022,7 +1028,7 @@ class _CompanionAgentRun {
 }
 
 class _CompanionAgentRequest extends CompanionAgentModelRequest {
-  _CompanionAgentRequest(super.id);
+  _CompanionAgentRequest(super.id, {super.lightModel});
 
   ({String provider, String model, Map<String, Object?> usage, DateTime saidAt})? completedReply;
   bool replyJournaled = false;
