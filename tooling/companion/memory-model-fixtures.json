@@ -52,11 +52,11 @@
     },
     {
       "path": "app/test/companion/companion_memory_worker_test.dart",
-      "sha256": "4125b342998877bfefadc04ce5cb70c13db27a0de884ab8893380f34995f9fee"
+      "sha256": "14d7e873eb41ab499e0b1d5becc0298db4658ebc9e6d1449f0f404a558c3e988"
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
-      "sha256": "47d9080573a09b17fd8bd1902636a89f645befac3ee081c195d777d0d3981381"
+      "sha256": "9e02c660ceea75b396e576cb306bc734a10d80583fd048708d04fce135709698"
     },
     {
       "path": "app/test/companion/companion_recall_room_test.dart",
@@ -144,7 +144,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_flow_test.dart",
-      "sha256": "0ab19718f0e25f556cf3afedf1f71c735914a8ca072f0a247091bf3502228eb6"
+      "sha256": "7a959c6905c9c2c7096e8a0ab315b35b5e91a7cdb41f38d965dea9762b32b7bb"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_rules_test.dart",

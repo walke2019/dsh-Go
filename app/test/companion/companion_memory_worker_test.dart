@@ -2471,11 +2471,12 @@ void main() {
   for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
     for (final (locked, changeModel, readOnlyMode) in [
       (false, false, null), (true, false, null), (true, true, null),
-      (false, false, 'connection'), (false, false, 'directory'),
+      (false, false, 'connection'), (false, false, 'directory'), (true, false, 'damaged journal'),
     ]) {
-      final readOnly = readOnlyMode != null;
+      final damagedJournal = readOnlyMode == 'damaged journal';
+      final readOnly = readOnlyMode == 'connection' || readOnlyMode == 'directory';
       final directoryReadOnly = readOnlyMode == 'directory';
-      final archiveMode = readOnly ? ' on a read-only archive ($readOnlyMode)' : '';
+      final archiveMode = readOnly ? ' on a read-only archive ($readOnlyMode)' : damagedJournal ? ' with a damaged usage journal' : '';
       final modelChange = changeModel ? ' after changing the Light model' : '';
       test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)$modelChange$archiveMode', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
@@ -2512,6 +2513,31 @@ void main() {
         }
         final originalMode = directory.statSync().mode & 511;
         final journal = directoryReadOnly ? sqlite3.open('$path.screen-usage.sqlite') : null;
+        if (damagedJournal) {
+          // Create the historical layout through the production writer. Damage
+          // only its table page while both SQLite handles are closed.
+          phone.store.deferAgentMaintenanceUsage(archiveId: phone.store.archiveId, turnId: 'older-turn',
+              requestId: 'older-request', provider: route.provider, model: wireModel, usage: {'terminal': 'complete'});
+          final side = File('$path.screen-usage.sqlite');
+          final probe = sqlite3.open(side.path);
+          final page = probe.select("SELECT rootpage FROM sqlite_schema WHERE name='maintenance_receipts'").single['rootpage'] as int;
+          final size = probe.select('PRAGMA page_size').single.values.single as int;
+          probe.close();
+          final file = side.openSync(mode: FileMode.writeOnlyAppend);
+          try {
+            file.setPositionSync((page - 1) * size);
+            file.writeByteSync(0xa5);
+          } finally {
+            file.closeSync();
+          }
+          final damaged = sqlite3.open(side.path, mode: OpenMode.readOnly);
+          try {
+            expect(() => damaged.select('SELECT * FROM maintenance_receipts NOT INDEXED'),
+                throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_CORRUPT)));
+          } finally {
+            damaged.close();
+          }
+        }
         final writer = sqlite3.open(path);
         CompanionMemoryWork? work;
         SqliteException? readonlyFailure;
@@ -2577,6 +2603,81 @@ void main() {
       }, skip: directoryReadOnly && (Platform.isWindows ||
         Process.runSync('id', ['-u']).stdout.toString().trim() == '0') ? 'Requires enforced POSIX permissions' : false);
     }
+  }
+
+  for (final kind in ['extract', 'organize', 'wording']) {
+    test('a returned $kind receipt survives a full primary archive after a source edit', () async {
+      final directory = Directory.systemTemp.createTempSync('companion-full-returned-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/archive.sqlite';
+      final phone = _Phone(sqlite3.open(path));
+      const source = 'ticket', words = '我把车票放进了蓝信封。', corrected = '我把车票放进了绿信封。';
+      final invitation = kind == 'wording' ? phone.invite() : null;
+      if (invitation == null) phone.say(source, words);
+      if (kind == 'organize') phone.now += Duration.millisecondsPerDay;
+
+      final started = Completer<void>();
+      final answer = Completer<http.Response>();
+      var posts = 0;
+      final worker = phone.withHttp((request) {
+        posts++;
+        if (invitation == null && posts == 1) {
+          return Future.value(_tool('remember', jsonEncode({'source': source, 'text': words})));
+        }
+        started.complete();
+        return answer.future;
+      });
+      final running = invitation != null
+          ? worker.followup(invitation, persona: '自然简短', offsetMinutes: 480, isCurrent: () => true)
+          : kind == 'extract' ? worker.extract(forceTail: true) : worker.consolidate(offsetMinutes: 480);
+      await started.future.timeout(const Duration(seconds: 5));
+      final sent = phone.store.requests().singleWhere((row) => row['state'] == 'sent');
+      if (invitation == null) expect(phone.store.cards().single['text'], words);
+      final editedId = invitation == null ? source : 'invitation';
+      phone.store.editMessage(id: editedId, expectedSourceRev: 1, text: corrected);
+
+      // Exhaust just the primary file on usage writes. The separate journal is writable.
+      phone.db.execute('CREATE TABLE pressure(data BLOB)');
+      phone.db.execute('CREATE TEMP TRIGGER full_returned_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+          'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+      final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+      phone.db.execute('PRAGMA max_page_count=${pages + 8}');
+      expect(() => phone.db.execute('INSERT INTO pressure VALUES(zeroblob(4194304))'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL)));
+      answer.complete(invitation == null
+          ? _tool('remember', jsonEncode({'source': source, 'text': '迟到的旧车票回复。'}), id: 'late')
+          : _reply('{"action":"line","text":"琴修好了吗？"}'));
+      Object? failure;
+      try {
+        await running;
+      } catch (error) {
+        failure = error;
+      }
+      await worker.stop();
+      phone.worker = null;
+      phone.dispose();
+      await pumpEventQueue();
+
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => phone.now);
+      try {
+        final row = cold.requests().singleWhere((item) => item['id'] == sent['id']);
+        expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']],
+            ['finished', 'complete', 20, 12]);
+        expect((row['raw_usage']! as Map)['final_usage'], _usage);
+        expect(row['sent_at_ms'], sent['sent_at_ms']);
+        expect(cold.requests(), hasLength(posts));
+        expect(posts, invitation == null ? 2 : 1);
+        expect(cold.messages().singleWhere((message) => message['id'] == editedId)['text'], corrected);
+        expect(cold.cards(includeInactive: true).where((card) => card['text'] == '迟到的旧车票回复。'), isEmpty);
+        if (invitation == null) {
+          expect(failure, isNull);
+        } else {
+          expect(failure, isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL));
+        }
+      } finally {
+        cold.close();
+      }
+    });
   }
 
   test('A2 editing an original source retires a late tool response without changing its original clock', () async {

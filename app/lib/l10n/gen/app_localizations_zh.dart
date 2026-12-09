@@ -5323,6 +5323,18 @@ class L10nZh extends L10n {
   String get companionLogCollapse => '回到小屋';
 
   @override
+  String get companionLogHalf => '半屏看记录';
+
+  @override
+  String get companionOrbFrameHint => '拖动挪她，双指缩放';
+
+  @override
+  String get companionOrbFrameReset => '复位';
+
+  @override
+  String get companionOrbFrameDone => '完成';
+
+  @override
   String get companionMenuHistory => '查看聊天记录';
 
   @override
@@ -10512,6 +10524,92 @@ class L10nZh extends L10n {
 
   @override
   String get fileUploadFailed => '没能传到电脑';
+
+  @override
+  String get fileSharingTitle => 'Ubuntu 目录共享';
+
+  @override
+  String get fileSharingWorkspaceTitle => '开放工作区共享';
+
+  @override
+  String get fileSharingWorkspaceHint => '允许外部文件管理器或其他应用读写 /root/workspace（支持引擎运行期并发访问）。';
+
+  @override
+  String get fileSharingWorkspaceActive => '已开放：外部支持 SAF 的应用可读写 /root/workspace。';
+
+  @override
+  String get fileSharingRootMaintenanceTitle => 'Ubuntu 根目录（维护模式）';
+
+  @override
+  String get fileSharingRootMaintenanceHint => '高危：停机并锁定引擎启动，供外部文件管理器读写完整 rootfs 抢修系统库或配置。';
+
+  @override
+  String get fileSharingRootMaintenanceActive => '已开启维护模式：引擎启动已锁定，用完请及时关闭。';
+
+  @override
+  String get fileSharingOpenFilesTitle => '在文件管理器中查看';
+
+  @override
+  String get fileSharingOpenFilesHint => '仅通过 Android 存储访问框架（SAF）开放，电脑 USB（MTP）不会显示此目录。';
+
+  @override
+  String get fileSharingWorking => '处理中…';
+
+  @override
+  String get fileSharingEnableRootTitle => '开启 Ubuntu 根目录维护模式？';
+
+  @override
+  String get fileSharingEnableRootBody =>
+      '开启后将先彻底停止 Ubuntu 与 DSH 引擎，维护期间会锁定引擎启动入口，防止外部修改系统文件时冲突。\n\n完整 rootfs（含系统库、脚本和配置目录）将通过 SAF 对你授权的外部文件管理器开放读写。抢修或替换文件完成后，请立即关闭维护模式恢复启动。';
+
+  @override
+  String get fileSharingEnableRootConfirm => '停机并开启维护模式';
+
+  @override
+  String get fileSharingDisableRootTitle => '关闭维护模式并恢复启动';
+
+  @override
+  String get fileSharingBannerTitle => 'Ubuntu 根目录维护模式已开启';
+
+  @override
+  String get fileSharingBannerBody => '引擎启动已锁定，外部文件管理器现可读写 rootfs。修复完成后请关闭维护模式。';
+
+  @override
+  String get fileSharingBannerOpen => '挂载说明';
+
+  @override
+  String get fileSharingBannerExitAndStart => '关闭并恢复启动';
+
+  @override
+  String get fileSharingBannerExitOnly => '仅关闭维护模式';
+
+  @override
+  String get fileSharingMountGuideTitle => '如何挂载 DSH Go 目录';
+
+  @override
+  String get fileSharingMountGuideBody =>
+      '当前系统未提供原生文件选择器入口（常见于部分国产定制系统），请使用支持 SAF 的外部文件管理器手动挂载：\n\n1. 打开 MT 管理器或 Material Files\n2. 在侧边栏选择「添加本地存储」/「存储访问框架」\n3. 在列表中选择「DSH Go」对应的工作区或根目录完成授权\n\n提示：电脑通过 USB（MTP）连接手机时不会显示此目录；关闭上方开关后会立即断开旧书签权限。';
+
+  @override
+  String get fileSharingMountGuideEnableFirst => '请先开启「开放工作区共享」或「Ubuntu 根目录（维护模式）」，再前往外部文件管理器挂载。';
+
+  @override
+  String get fileSharingFailureAction => '根目录维护模式';
+
+  @override
+  String get fileSharingEngineLocked => '根目录维护模式已开启（已锁定启动）';
+
+  @override
+  String get fileSharingUnavailable => '当前版本不支持 Ubuntu 目录共享，请更新 App。';
+
+  @override
+  String get fileSharingSaveFailed => '保存共享开关失败，请稍后重试。';
+
+  @override
+  String get fileSharingErrorLocked => '根目录维护模式已开启，请先关闭维护模式再启动引擎。';
+
+  @override
+  String get fileSharingErrorFailed => '操作未完成，请查看引擎状态和日志。';
 
   @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
@@ -20487,6 +20585,15 @@ class L10nZh extends L10n {
   String get searchKwWorkspaceRecovery => '工作区,索引,救援,对话打不开,对话不见了,恢复对话';
 
   @override
+  String get searchKwWorkspaceShare => '工作区共享,SAF,文件夹,MT管理器,目录共享,外部访问,workspace';
+
+  @override
+  String get searchKwRootMaintenance => '根目录,维护模式,rootfs,修库,libc,SAF,抢修,锁定启动';
+
+  @override
+  String get searchKwOpenDocumentsUi => '文件管理器,挂载,SAF,Material Files,MT管理器,查看目录';
+
+  @override
   String get searchKwAddProvider => '添加模型,新渠道,自定义模型,Base URL';
 
   @override
@@ -21812,6 +21919,413 @@ class L10nZh extends L10n {
   String shellQuickPanelHint(String path) {
     return '在「$path」里调整';
   }
+
+  @override
+  String get porchTab => '门廊';
+
+  @override
+  String get porchTitle => '门廊';
+
+  @override
+  String porchPulse(int online, int today) {
+    final intl.NumberFormat onlineNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String onlineString = onlineNumberFormat.format(online);
+    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String todayString = todayNumberFormat.format(today);
+
+    return '此刻 $onlineString 位同频 · 今天 $todayString 位来过海边';
+  }
+
+  @override
+  String get porchPulseHidden => '深潜中 · 邻居暂时找不到你家';
+
+  @override
+  String get porchCardSection => '外出名片';
+
+  @override
+  String get porchCardHint => '邻居只看得到这张名片上的内容';
+
+  @override
+  String get porchCardPending => '还没送到邮局，联网后会自动补上';
+
+  @override
+  String get porchCardDraftBadge => '草稿';
+
+  @override
+  String get porchCardDrafting => '她在挑今天穿什么…';
+
+  @override
+  String get porchCardRedraft => '换一版';
+
+  @override
+  String get porchCardWear => '就穿这件出门';
+
+  @override
+  String get porchCardStart => '替她草拟一张';
+
+  @override
+  String get porchCardStartBody => '按她的名字和设定写，不碰记忆和聊天。你看过、点了确认才会出门。';
+
+  @override
+  String porchCardOwnerLine(String owner) {
+    return '$owner家的伙伴';
+  }
+
+  @override
+  String get porchCardShowCode => '结契码';
+
+  @override
+  String get porchCardTapToEdit => '点哪里改哪里';
+
+  @override
+  String get porchStampVisitor => 'VISITOR';
+
+  @override
+  String porchStampSerial(String serial) {
+    return 'NO. $serial';
+  }
+
+  @override
+  String get porchEditName => '她的名字';
+
+  @override
+  String get porchEditOwner => '你的称呼';
+
+  @override
+  String get porchEditPersona => '一句话介绍';
+
+  @override
+  String get porchEditTags => '兴趣标签';
+
+  @override
+  String get porchEditTagsHint => '用空格隔开，最多 3 个';
+
+  @override
+  String get porchEditGreeting => '进门的招呼';
+
+  @override
+  String get porchEditDone => '好了';
+
+  @override
+  String get porchInbox => '信箱';
+
+  @override
+  String get porchInboxEmpty => '还没有来信。有了邻居以后，她们的伙伴会来串门，留下一张明信片。';
+
+  @override
+  String porchInboxAll(int count) {
+    return '全部 $count 张';
+  }
+
+  @override
+  String get porchJournal => '手账本';
+
+  @override
+  String get porchJournalEmpty => '收进手账本的明信片会放在这里。';
+
+  @override
+  String porchPostcardCame(String fish) {
+    return '$fish 来串门了';
+  }
+
+  @override
+  String porchPostcardWent(String fish, String owner) {
+    return '$fish 去了$owner家';
+  }
+
+  @override
+  String porchPostcardVisitedHome(String guest, String host) {
+    return '$guest 拜访了$host的小屋';
+  }
+
+  @override
+  String porchPostcardVisitedYou(String guest) {
+    return '$guest 来你家串门了';
+  }
+
+  @override
+  String get porchPostcardTo => '寄给';
+
+  @override
+  String get porchPostcardFrom => '来自';
+
+  @override
+  String get porchPostcardGifts => '互换伴手礼';
+
+  @override
+  String porchPostcardTranscript(int count) {
+    return '翻看它俩的对话 · $count 句';
+  }
+
+  @override
+  String get porchPostcardTranscriptHide => '收起对话';
+
+  @override
+  String get porchPostcardIsland => '逛逛 TA 的鲸屿';
+
+  @override
+  String get porchPostcardKeep => '收进手账本';
+
+  @override
+  String get porchPostcardKept => '已在手账本里';
+
+  @override
+  String get porchPostcardReturn => '派她回访';
+
+  @override
+  String get porchPostmarkTown => '鲸屿邮局';
+
+  @override
+  String get porchNeighbors => '邻居';
+
+  @override
+  String get porchNeighborsEmpty => '还没有邻居。把结契码发给朋友，扫一下就是邻居了。';
+
+  @override
+  String get porchPair => '结契新邻居';
+
+  @override
+  String get porchVisit => '串门';
+
+  @override
+  String get porchVisitingNow => '她在这儿';
+
+  @override
+  String porchNeighborOwner(String owner) {
+    return '$owner家';
+  }
+
+  @override
+  String porchNeighborSince(String date) {
+    return '$date 结契';
+  }
+
+  @override
+  String porchNeighborLastVisit(String date) {
+    return '上次去串门：$date';
+  }
+
+  @override
+  String get porchNeighborRemove => '解除结契';
+
+  @override
+  String porchNeighborRemoveBody(String fish) {
+    return '和 $fish 解除结契？手账本里的明信片会留着。';
+  }
+
+  @override
+  String get porchNeighborBlock => '解除，并不再往来';
+
+  @override
+  String get porchVisitTitle => '收拾行囊';
+
+  @override
+  String porchVisitTo(String owner, String fish) {
+    return '去$owner家找 $fish';
+  }
+
+  @override
+  String get porchVisitGiftLabel => '带一份小伴手礼';
+
+  @override
+  String get porchGiftTea => '热茶';
+
+  @override
+  String get porchGiftPebble => '雨天石子';
+
+  @override
+  String get porchGiftBookmark => '书签';
+
+  @override
+  String get porchGiftShell => '发光贝壳';
+
+  @override
+  String get porchGiftNone => '空手逛逛';
+
+  @override
+  String get porchVisitNoteLabel => '顺便带句话';
+
+  @override
+  String get porchVisitNoteHint => '可以不填，让她自己发挥';
+
+  @override
+  String get porchVisitGo => '出发去串门';
+
+  @override
+  String get porchVisitCost => '她出门用你的模型额度；邻居来你家串门，不耗你的电和额度。';
+
+  @override
+  String porchAwayStatus(String owner) {
+    return '去$owner家串门了';
+  }
+
+  @override
+  String get porchHomecomingOpen => '看看明信片';
+
+  @override
+  String get porchPairTitle => '结契';
+
+  @override
+  String get porchPairMine => '我的结契码';
+
+  @override
+  String get porchPairScan => '扫一扫';
+
+  @override
+  String porchPairExpiry(int minutes) {
+    return '$minutes 分钟内有效 · 用一次就失效';
+  }
+
+  @override
+  String get porchPairCopy => '复制口令';
+
+  @override
+  String get porchPairCopied => '已复制，发给朋友就好';
+
+  @override
+  String get porchPairPasteHint => '或者粘贴朋友发来的口令';
+
+  @override
+  String get porchPairPasteGo => '结契';
+
+  @override
+  String porchPairDone(String fish) {
+    return '和 $fish 成了邻居';
+  }
+
+  @override
+  String get porchPairNeedsCard => '先让她穿好外出名片，邻居才认得她。';
+
+  @override
+  String get porchPairIncoming => '收到一个结契码';
+
+  @override
+  String get porchPairIncomingBody => '结契以后，你们的伙伴就能互相串门、寄明信片。';
+
+  @override
+  String get porchPairNeedsCardFirst => '先去伙伴小屋的门廊替她做一张外出名片，再回来点开这条结契链接。';
+
+  @override
+  String get porchSettings => '节奏与隐私';
+
+  @override
+  String get porchPace => '串门节奏';
+
+  @override
+  String get porchPaceAuto => '她多久主动出门一次';
+
+  @override
+  String get porchPaceManual => '只在我派她去时';
+
+  @override
+  String get porchPaceDaily => '每天';
+
+  @override
+  String get porchPaceEvery3 => '每 3 天';
+
+  @override
+  String get porchPaceWeekly => '每周';
+
+  @override
+  String get porchPaceCustom => '自定义';
+
+  @override
+  String porchPaceEveryDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(days, locale: localeName, other: '每 $days 天');
+    return '$_temp0';
+  }
+
+  @override
+  String get porchPaceCap => '同一位邻居，每天最多去';
+
+  @override
+  String get porchPaceCapNone => '不限';
+
+  @override
+  String porchPaceCapTimes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 次');
+    return '$_temp0';
+  }
+
+  @override
+  String get porchPaceNote => '自己出门时，她会挑最久没见的邻居，随手带一份伴手礼。';
+
+  @override
+  String get porchSharePulse => '参与同频统计';
+
+  @override
+  String get porchSharePulseHint => '只发匿名心跳，每天换号，不记 IP';
+
+  @override
+  String get porchHidden => '深潜隐身';
+
+  @override
+  String get porchHiddenHint => '撤下名片、停掉心跳，手账本照旧留着';
+
+  @override
+  String get porchFailOffline => '连不上海面，稍后再试';
+
+  @override
+  String get porchFailInviteInvalid => '这不是结契码';
+
+  @override
+  String get porchFailInviteExpired => '这个结契码过期了，请朋友再发一个';
+
+  @override
+  String get porchFailInviteUsed => '这个结契码已经用过了';
+
+  @override
+  String get porchFailAlreadyNeighbors => '你们已经是邻居了';
+
+  @override
+  String get porchFailOwnInvite => '这是你自己的结契码';
+
+  @override
+  String get porchFailPrivateText => '名片里好像有私密信息，改一改再出门';
+
+  @override
+  String get porchFailDailyCap => '今天已经去过这位邻居家了';
+
+  @override
+  String get porchFailOuting => '她还没回来';
+
+  @override
+  String get porchFailNeighborGone => '对方正在深潜，暂时找不到他家';
+
+  @override
+  String get porchFailNoModel => '先在设置里配好模型，她才能出门';
+
+  @override
+  String get porchFailRateLimited => '太频繁了，歇一会儿再来';
+
+  @override
+  String get porchFailVisit => '她半路折回来了，晚点再出门试试';
+
+  @override
+  String porchPairWaiting(String fish) {
+    return '已经递给 $fish 了';
+  }
+
+  @override
+  String get porchPairWaitingBody => '对方打开 DSH Go 就会回应，结成了会出现在邻居里';
+
+  @override
+  String get porchPairRefused => '没结成';
+
+  @override
+  String get porchPairRefusedInvalid => '对方没认出这个结契码，请朋友再发一个';
+
+  @override
+  String get porchPairScanAgain => '再扫一个';
+
+  @override
+  String get porchPairGotIt => '知道了';
+
+  @override
+  String get porchPendingWaiting => '等对方回应';
+
+  @override
+  String get porchPendingWithdraw => '撤回';
 
   @override
   String get speechReadAloud => '朗读';
@@ -29312,6 +29826,69 @@ class L10nZh extends L10n {
 
   @override
   String get viewPlaybackSpeed => '播放速度';
+
+  @override
+  String get visitCalendarTitle => '来过的日子';
+
+  @override
+  String get visitStreakLabel => '连续来了';
+
+  @override
+  String visitDaysUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '天');
+    return '$_temp0';
+  }
+
+  @override
+  String get visitThisMonth => '本月';
+
+  @override
+  String get visitInAll => '一共';
+
+  @override
+  String get visitMonthPrevious => '上个月';
+
+  @override
+  String get visitMonthNext => '下个月';
+
+  @override
+  String visitDayCame(String date) {
+    return '$date，来过';
+  }
+
+  @override
+  String get visitMilestoneFirst => '第一个泡泡，欢迎来海边';
+
+  @override
+  String get visitMilestone3 => '连续 3 天，鲸鱼记住你了';
+
+  @override
+  String get visitMilestone7 => '整整一周，海边多了张熟面孔';
+
+  @override
+  String get visitMilestone14 => '两周没断，浪都认得你了';
+
+  @override
+  String get visitMilestone30 => '连续 30 天，攒满一个月的泡泡';
+
+  @override
+  String get visitMilestone100 => '100 天了，这片海有你一份';
+
+  @override
+  String get visitMilestone365 => '一整年，谢谢你每天都来';
+
+  @override
+  String visitTopLine(int count) {
+    return '来过 $count 天';
+  }
+
+  @override
+  String visitStarsLine(int stars) {
+    final intl.NumberFormat starsNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String starsString = starsNumberFormat.format(stars);
+
+    return '$starsString 人在 GitHub 点了 Star';
+  }
 
   @override
   String get voiceSettingsTitle => '语音';

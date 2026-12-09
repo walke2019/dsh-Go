@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../agents/header_agents.dart' show HeaderBack;
+import '../engine/file_sharing_actions.dart';
+import '../engine/root_maintenance_banner.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
@@ -1815,6 +1817,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final failureCard = local && ref.watch(localRuntimeProvider.select((s) => EngineFailureCard.visibleFor(s.status)));
     // 本机 down for good: no runtime (notInstalled), or stopped with auto
     // start off (installed). Null otherwise.
+    final localMaintenance = local && ref.watch(localRuntimeProvider.select((s) => s.status.rootMaintenanceEnabled));
     final localIdle = local && !failureCard
         ? ref.watch(
             localRuntimeProvider.select(
@@ -1826,24 +1829,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             ),
           )
         : null;
-    final idle = switch (localIdle) {
-      RuntimePhase.notInstalled => switch (localMissingCopy(
-        l10n,
-        available: ref.watch(localRuntimeProvider.select((s) => s.available)),
-      )) {
-        final copy => ChatIdleAction(
-          message: copy.title,
-          label: copy.action,
-          onTap: () => unawaited(openLocalInstall(context)),
-        ),
-      },
-      RuntimePhase.installed => ChatIdleAction(
-        message: l10n.shellEngineNotRunning,
-        label: l10n.shellStartEngine,
-        onTap: () => unawaited(EngineControl.ensureStarted(ProviderScope.containerOf(context, listen: false))),
-      ),
-      _ => null,
-    };
+    final idle = localMaintenance
+        ? ChatIdleAction(
+            message: l10n.fileSharingBannerTitle,
+            label: l10n.fileSharingBannerExitAndStart,
+            onTap: () => unawaited(FileSharingActions.disableRootMaintenance(context, restart: true)),
+          )
+        : switch (localIdle) {
+            RuntimePhase.notInstalled => switch (localMissingCopy(
+              l10n,
+              available: ref.watch(localRuntimeProvider.select((s) => s.available)),
+            )) {
+              final copy => ChatIdleAction(
+                message: copy.title,
+                label: copy.action,
+                onTap: () => unawaited(openLocalInstall(context)),
+              ),
+            },
+            RuntimePhase.installed => ChatIdleAction(
+              message: l10n.shellEngineNotRunning,
+              label: l10n.shellStartEngine,
+              onTap: () => unawaited(EngineControl.ensureStarted(ProviderScope.containerOf(context, listen: false))),
+            ),
+            _ => null,
+          };
     // A conversation open with nothing loaded while 本机 is down (a cold
     // start back into the last one, auto start off): the empty page with its
     // one fix rather than a blank list.
@@ -2009,11 +2018,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _ => _localOfflineStatus(
         starting: starting,
         connecting: connAsync.isLoading,
-        idleLabel: switch (localIdle) {
-          RuntimePhase.notInstalled => l10n.phoneEngineNotInstalled,
-          RuntimePhase.installed => l10n.commonStopped,
-          _ => null,
-        },
+        idleLabel: localMaintenance
+            ? l10n.fileSharingEngineLocked
+            : switch (localIdle) {
+                RuntimePhase.notInstalled => l10n.phoneEngineNotInstalled,
+                RuntimePhase.installed => l10n.commonStopped,
+                _ => null,
+              },
       ),
     };
     final narrow = MediaQuery.sizeOf(context).width < WindowClass.mediumMin;
@@ -2265,21 +2276,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   // The page's own backdrop again under the composer area: content
                   // scrolled behind the composer and strip fades into it, so the
                   // gaps between them show the background, never a sliver of text.
-                  // Solid from 12 below the column's top; at rest the 20dp fade
-                  // stops inside the list's 8dp bottom padding so the last message
-                  // stays crisp, and widens to 32dp with progressive blur once
-                  // messages extend toward the composer.
+                  // Empty / idle new-chat views pad strictly above the composer and
+                  // omit the veil (matching [ChatHeader]'s [TopFade]) so the
+                  // wallpaper stays one uninterrupted surface. In a conversation,
+                  // the 20dp rest fade stops inside the list's 8dp bottom padding
+                  // and widens to 44dp with progressive blur while scrolled.
                   LayoutId(
                     id: _Slot.veil,
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: _bottomScrolled,
-                      builder: (context, t, _) {
-                        final feather = sessionId == null || idleBlank
-                            ? _ChatLayout.bottomRestFeather
-                            : lerpDouble(_ChatLayout.bottomRestFeather, _ChatLayout.bottomFeather, t)!;
-                        return BackdropVeil(solidHeight: _veilHeight, feather: feather);
-                      },
-                    ),
+                    child: sessionId == null || idleBlank
+                        ? const SizedBox.shrink()
+                        : ValueListenableBuilder<double>(
+                            valueListenable: _bottomScrolled,
+                            builder: (context, t, _) {
+                              final feather = lerpDouble(_ChatLayout.bottomRestFeather, _ChatLayout.bottomFeather, t)!;
+                              return BackdropVeil(solidHeight: _veilHeight, feather: feather);
+                            },
+                          ),
                   ),
                   LayoutId(
                     id: _Slot.header,
@@ -2471,6 +2483,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 const PetPerch(
                                   kind: PerchKind.banner,
                                   child: SafeModeBanner(padding: EdgeInsets.only(bottom: 8)),
+                                ),
+                                const PetPerch(
+                                  kind: PerchKind.banner,
+                                  child: RootMaintenanceBanner(padding: EdgeInsets.only(bottom: 8)),
                                 ),
                                 PetPerch(
                                   kind: PerchKind.banner,

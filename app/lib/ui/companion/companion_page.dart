@@ -114,11 +114,23 @@ import '../speech/voice_call_page.dart' show openVoiceCall;
 import 'companion_voice_page.dart';
 import 'companion_stage.dart';
 import 'companion_tasks_page.dart';
+import '../../companion/social/social_models.dart';
+import 'social/porch_page.dart';
+import 'social/porch_sheets.dart';
+import 'social/porch_style.dart' show showSocialFailure;
+import 'social/postcard.dart';
 
 /// The person removed her pack: the one inside the app waits to be asked for.
 const _packRemovedKey = 'companion_pack_removed';
 const _hintDoneKey = 'companion_touch_hint_done';
 const _homeHintDoneKey = 'companion_home_hint_done';
+
+/// Which view of her room the person left it in: 'chat' (the full log, she in
+/// its glass ball), 'half' (the log under her) or nothing (her stage).
+const _roomViewKey = 'companion_room_view';
+
+/// Where the person put her in the full log's ball, per model (her moves' key).
+const _orbFrameKey = 'companion_orb_frame';
 
 /// Her input's height before it is measured: what the open log keeps clear.
 const _composerRoom = 64.0;
@@ -249,10 +261,22 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// The backlog is over her (companion_log.dart): a drawer with her above it,
   /// or, [_logFull], the whole screen with her in its window ([_portrait]).
+  /// Her room comes back in the view the person last chose: her stage, the
+  /// half drawer or the full log.
   bool _logOpen = false;
   bool _logFull = false;
   ({Offset center, double radius})? _portrait;
+
+  /// Where she's been moved in that window, this model's ([_movesKey]): read
+  /// for [_orbFrameOf].
+  CompanionOrbFrame _orbFrame = CompanionOrbFrame.none;
+  String? _orbFrameOf;
   bool _phoneLog = false;
+  bool _viewRestored = false;
+
+  /// Moves with every view the person (or the phone's assistant) picks: a view
+  /// still on its way (the saved one, history loading) gives way to it.
+  int _viewEpoch = 0;
 
   /// A picture or file she sent, open over her room (a page of the chat's in
   /// a card of its own), so she stays in sight.
@@ -416,7 +440,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   String _rawEraseQuestion(L10n l10n, CompanionPendingRawErase erase) {
     final preview = erase.previewText.trim();
-    final quote = preview.runes.length > 18 ? '${String.fromCharCodes(preview.runes.take(18))}…' : preview;
+    final prefix = companionGraphemePrefix(preview, 18);
+    final quote = prefix.length < preview.length ? '$prefix…' : preview;
     return erase.rawMessageCount > 1
         ? l10n.companionRawEraseAskMany(quote, erase.rawMessageCount)
         : l10n.companionRawEraseAsk(quote);
@@ -483,6 +508,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _mapHandoff = CompanionMapHandoff(ref.read(companionMapsProvider));
     // Anonymous usage statistics: the room was opened once more.
     ref.read(usageStatsProvider.notifier).count(UsageCount.room);
+    // A trip that fell through after she left: say why, and she is home again.
+    ref.listenManual(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
+      if (failure == null || !mounted) return;
+      showSocialFailure(_themedContext ?? context, failure);
+      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
+    });
     _initiative = ref.read(companionInitiativeProvider);
     // How often she may speak up: the person's pick, followed as it changes.
     // The gate keeps the owner's clocks, so a line's deadline means the same to both.
@@ -580,7 +611,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   bool _receiveAssistant(CompanionAssistantEntry entry) {
     if (_leaving || !_attachment.isAttached || ModalRoute.of(context)?.isCurrent != true) return false;
     _selectTab(_CompanionTab.room);
-    _closeLog();
+    _closeLog(remember: false);
+    // A word with her on her stage: no saved view opens over it this visit,
+    // even one still waiting for her stage to be ready.
+    _viewRestored = true;
     setState(() {
       _assistantPage = entry.page;
       _assistantReturnToApp = entry.returnToApp;
@@ -839,10 +873,33 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     });
     // A stage started again under the open log: she goes where it leaves room.
     if (_logOpen) _placeForLog();
+    if (!_viewRestored) {
+      _viewRestored = true;
+      unawaited(_restoreView());
+    }
     unawaited(_arrive());
     unawaited(_loadHint());
     _syncSignals();
   }
+
+  /// Back in the view her room was left in. Not when the phone's assistant
+  /// brought the person here: that is a word with her, on her stage.
+  Future<void> _restoreView() async {
+    final epoch = _viewEpoch;
+    final prefs = await SharedPreferences.getInstance();
+    final view = prefs.getString(_roomViewKey);
+    if (!mounted || epoch != _viewEpoch || _logOpen || widget.assistantEntry != null) return;
+    if (view != 'chat' && view != 'half') return;
+    await _openLog(full: view == 'chat', remember: false);
+  }
+
+  /// The view the person just chose is the one her room opens in next time:
+  /// 'chat', 'half', or null for her stage.
+  void _rememberView(String? view) => unawaited(
+    SharedPreferences.getInstance().then(
+      (prefs) => view == null ? prefs.remove(_roomViewKey) : prefs.setString(_roomViewKey, view),
+    ),
+  );
 
   /// Light or full (docs/design/companion.md §7). Until the person picks one:
   /// full when a host is connected, light otherwise.
@@ -1524,11 +1581,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final key = fingerprint == null ? (_character.name ?? 'default') : 'moc:$fingerprint';
     final saved = await companionMovesSaved(key);
     if (!mounted || epoch != _movesEpoch) return;
+    final model = key != _orbFrameOf;
     _movesKey = key;
+    _orbFrameOf = key;
     setState(() {
       _moves = CompanionMoves.from(info, saved);
+      if (model) _orbFrame = CompanionOrbFrame.none;
       _rebaseMarks();
     });
+    if (model) {
+      // Another model: her own framing until this one's is read, not the last one's.
+      if (_logOpen && _logFull) _placeForLog();
+      unawaited(_loadOrbFrame(key));
+    }
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
@@ -1556,7 +1621,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _renamedTo(String name) {
     if (!mounted || !_stageReady) return;
     final l10n = context.l10n;
-    _remember('renamed', '对方刚给你起了新名字「$name」');
+    const renamed = '对方刚给你起了新名字';
+    final detail = '$renamed「$name」';
+    _remember('renamed', detail.runes.length <= 160 ? detail : renamed);
     _stage.command('emotion', {'name': 'happy', 'hold': 3200});
     _stage.command('action', {'name': 'hop'});
     _say(l10n.companionRenamed(name));
@@ -1792,11 +1859,46 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (mounted) _queueObserve();
   }
 
+  // ── 门廊: back from a visit ───────────────────────────────────────────────
+
+  /// The postcard of the trip she last told the owner about, and the words she
+  /// said: its pill shows only while those words are still on screen.
+  String? _homecomingId;
+  String? _homecomingLine;
+
+  void _welcomeHome(VisitPostcard postcard) {
+    _homecomingId = postcard.id;
+    _homecomingLine = postcard.report;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _say(postcard.report);
+      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
+    });
+  }
+
+  void _openPostcard(String id) {
+    final postcard = ref.read(companionSocialProvider).postcards.where((p) => p.id == id).firstOrNull;
+    if (postcard == null) return;
+    final sheetContext = _themedContext ?? context;
+    unawaited(
+      showPostcardSheet(
+        sheetContext,
+        postcard: postcard,
+        onVisitIsland: (card) => openNeighborIsland(sheetContext, card),
+        onVisitBack: (neighbor) {
+          Navigator.of(sheetContext).pop();
+          unawaited(showVisitSendSheet(sheetContext, neighbor));
+        },
+      ),
+    );
+  }
+
   CompanionActivity get _activity {
     if (_asleep) return CompanionActivity.sleeping;
     if (_sending || (_running && _bubble == null)) return CompanionActivity.thinking;
     if (_running) return CompanionActivity.speaking;
     if (_focus.hasFocus || _voice.active) return CompanionActivity.listening;
+    if (ref.read(companionSocialProvider).outing != null) return CompanionActivity.away;
     return switch (_home) {
       'snack' => CompanionActivity.snacking,
       'play' => CompanionActivity.playing,
@@ -2408,7 +2510,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         _showBubble(error, hold: const Duration(seconds: 6), error: true, clearTasks: false);
       } else if (reply.words.isNotEmpty) {
         if (!_replyClearedWidget) {
-          _widgetUpdate(line: reply.words.length > 80 ? '${reply.words.substring(0, 79)}…' : reply.words);
+          _widgetUpdate(line: reply.words.length > 80 ? '${CharacterRange.at(reply.words, 79).stringBefore}…' : reply.words);
         }
         _bubbleTimer?.cancel();
         _bubbleTimer = Timer(Duration(milliseconds: 9000 + reply.words.length * 60), () {
@@ -2669,34 +2771,54 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   /// The backlog over her: this room's whole conversation, in either mode.
-  Future<void> _openLog({bool phone = false}) async {
+  /// [full]: straight into the full log, the room's view for getting things done.
+  /// This phone's own log ([phone]) is a look over her room, never its view.
+  Future<void> _openLog({bool phone = false, bool full = false, bool remember = true}) async {
+    // The saved view (remember: false) opens only if nothing was picked since.
+    final epoch = remember ? ++_viewEpoch : _viewEpoch;
     _notesForegroundEpoch++;
     _mapHandoff.close();
-    _acted();
+    if (remember) _acted();
     if (_store != null) {
       final history = _lightHistory ??= CompanionLightHistory.at(_store!.root);
       await history.load();
     }
-    if (!mounted) return;
+    if (!mounted || epoch != _viewEpoch) return;
     _focus.unfocus();
     setState(() {
       _phoneLog = phone;
       _logOpen = true;
-      _logFull = false;
+      _logFull = full;
     });
+    if (remember && !phone) _rememberView(full ? 'chat' : 'half');
     _placeForLog();
   }
 
-  /// Half to full: she moves into the window at its top.
+  /// Half to full: she moves into the ball at its top, and her room opens
+  /// like this from now on.
   void _expandLog() {
     if (!mounted || !_logOpen || _logFull) return;
     _acted();
     setState(() => _logFull = true);
+    if (!_phoneLog) _rememberView('chat');
     _placeForLog();
   }
 
-  void _closeLog() {
+  /// Full to half: its top pulled down, she comes out of her ball above it.
+  void _shrinkLog() {
+    if (!mounted || !_logOpen || !_logFull) return;
+    _acted();
+    setState(() => _logFull = false);
+    if (!_phoneLog) _rememberView('half');
+    _placeForLog();
+  }
+
+  /// Back to her stage. Put away by the person, her stage is the view her room
+  /// opens in again; not when back or something else closed it.
+  void _closeLog({bool remember = true}) {
+    _viewEpoch++;
     if (!mounted || !_logOpen) return;
+    if (remember && !_phoneLog) _rememberView(null);
     setState(() {
       _logOpen = false;
       _logFull = false;
@@ -2708,25 +2830,60 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// Her stage leaves room for the log: above the drawer, in the full log's
   /// window once it has reported where that is, or the whole room again.
-  void _placeForLog() {
+  void _placeForLog({bool quick = false}) {
     final portrait = _portrait;
     if (!_logOpen) {
       _stage.command('place', {'mode': 'room'});
     } else if (!_logFull) {
       _stage.command('place', {'mode': 'top', 'share': companionLogHalfTop + 0.04});
     } else if (portrait != null) {
+      final frame = _orbFrame;
       _stage.command('place', {
         'mode': 'portrait',
         'cx': portrait.center.dx,
         'cy': portrait.center.dy,
         'r': portrait.radius,
+        if (frame != CompanionOrbFrame.none) ...{'dx': frame.dx, 'dy': frame.dy, 'zoom': frame.zoom},
+        if (quick) 'quick': true,
       });
     }
+  }
+
+  /// Out of her room from the full log's own back key (the system's back
+  /// puts the log away first).
+  void _leaveRoom() {
+    _acted();
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
   }
 
   void _onPortrait(Offset center, double radius) {
     _portrait = (center: center, radius: radius);
     if (_logOpen && _logFull) _placeForLog();
+  }
+
+  Future<void> _loadOrbFrame(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final frame = CompanionOrbFrame.decode(prefs.getString('$_orbFrameKey.$key')) ?? CompanionOrbFrame.none;
+    if (!mounted || key != _movesKey || frame == _orbFrame) return;
+    setState(() => _orbFrame = frame);
+    if (_logOpen && _logFull) _placeForLog();
+  }
+
+  /// Moved in her ball by the person: she follows the finger, and where she
+  /// was left is where this model sits in it from now on.
+  void _onOrbFrame(CompanionOrbFrame frame, {required bool settled}) {
+    if (frame != _orbFrame) {
+      setState(() => _orbFrame = frame);
+      if (_logOpen && _logFull) _placeForLog(quick: !settled);
+    }
+    if (!settled) return;
+    final key = '$_orbFrameKey.$_movesKey';
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => frame == CompanionOrbFrame.none ? prefs.remove(key) : prefs.setString(key, frame.encode()),
+      ),
+    );
   }
 
   void _showPreview(Widget page) {
@@ -2881,6 +3038,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             ),
             name: name,
             onClose: _closeLog,
+            onLeave: _leaveRoom,
+            onShrink: _shrinkLog,
             onOpenChat: _openFullChat,
             onLoadOlder: chat.hasMoreHistory ? controller.loadOlder : null,
             loadingOlder: chat.loadingOlder,
@@ -2891,6 +3050,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             sessionId: id,
             bottomInset: bottomInset,
             onPortrait: _onPortrait,
+            orbFrame: _orbFrame,
+            onOrbFrame: _onOrbFrame,
             richScope: (entry, child) {
               final reply = entry.messageId == null ? null : replies[entry.messageId];
               final seq = entry.tool?.item.seq ?? reply?.seq;
@@ -2928,12 +3089,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       entries: _visibleLightEntries,
       name: name,
       onClose: _closeLog,
+      // The log of this phone, opened from her menu, is something over her room.
+      onLeave: _phoneLog ? null : _leaveRoom,
+      onShrink: _phoneLog ? null : _shrinkLog,
       onOpenChat: id == null ? null : _openFullChat,
       layout: layout,
       onExpand: _expandLog,
       activity: _activity,
       bottomInset: bottomInset,
       onPortrait: _onPortrait,
+      orbFrame: _orbFrame,
+      onOrbFrame: _onOrbFrame,
     );
   }
 
@@ -3787,7 +3953,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             (
               icon: AppIcons.history,
               label: l10n.companionLogTitle,
-              onTap: () => run(_openLog, stage: true),
+              onTap: () => run(() => _openLog(full: true), stage: true),
               tint: 1,
             ),
           if (!_light && _sessionId != null && hasLightEntries)
@@ -4234,8 +4400,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ref.listen(companionRenamedProvider, (_, name) {
       if (name == null) return;
       ref.read(companionRenamedProvider.notifier).set(null);
-      // After the page over her has gone.
-      Timer(const Duration(milliseconds: 450), () => _renamedTo(name));
+      // The settings page can close just before the person switches companions.
+      final current = _currentRoom();
+      Timer(const Duration(milliseconds: 450), () {
+        if (current()) {
+          _renamedTo(name);
+        }
+      });
     });
     _queueObserve();
     final surfaces = DshSurfaces.of(context);
@@ -4255,8 +4426,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           canPop: !_logOpen && _preview == null,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            // What she sent closes first, then the log.
-            _preview != null ? _closePreview() : _closeLog();
+            // What she sent closes first, then the log; the view she was left
+            // in stays the one her room opens in.
+            _preview != null ? _closePreview() : _closeLog(remember: false);
           },
           // Her top bar, words and input blur what's behind them once between
           // them (they never overlap), not once each, each time her stage draws.
@@ -4309,7 +4481,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _ => null,
     };
     // Her question about erasing original words, while her room is what's on screen.
-    final rawErase = showStage && _stageReady && _routeShown && !_logOpen && _attachment.isAttached
+    final rawErase = showStage && _stageReady && _routeShown && _attachment.isAttached
         ? _attachment.pendingRawErase
         : null;
     if (rawErase != null && _rawEraseOffered != rawErase.id) _offerRawErase(rawErase.id);
@@ -4350,6 +4522,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final navSpace = navShown ? CompanionSectionNav.height + 10 : 0.0;
     final appearance = ref.watch(companionAppearanceProvider);
     final roomSurfaces = DshSurfaces.of(context);
+    final social = ref.watch(companionSocialProvider);
+    if (social.homecoming case final postcard?
+        when showStage && _stageReady && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
+      _welcomeHome(postcard);
+    }
+    final activity = _activity;
+    final awayAt = social.outing?.neighbor.card;
     final topBar = Row(
       children: [
         CompanionRoundButton(
@@ -4363,36 +4542,29 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         ),
         // In the section her page is on the bar, so no ⋯ here: one key each side.
         if (!widget.sections) const SizedBox(width: 52),
-        // Her conversation's key on the right: the same room on the left keeps her name centred.
-        if (_stageReady && chatId != null) const SizedBox(width: 52),
         Expanded(
           child: Center(
             child: _stageReady
                 ? CompanionNamePlate(
                     name: name,
-                    activity: _activity,
+                    activity: activity,
+                    status: activity == CompanionActivity.away && awayAt != null
+                        ? l10n.porchAwayStatus(awayAt.ownerAlias.trim().isEmpty ? awayAt.fishName : awayAt.ownerAlias)
+                        : null,
                     onTap: () => unawaited(_openAppearance()),
                   )
                 : const SizedBox.shrink(),
           ),
         ),
         if (_stageReady) ...[
-          if (chatId != null) ...[
-            CompanionRoundButton(
-              icon: AppIcons.conversations,
-              label: l10n.companionLogOpenChat,
-              grouped: true,
-              onTap: _openFullChat,
-            ),
-            const SizedBox(width: 8),
-          ],
+          // Her conversation: the full log, with the way on to the main chat in it.
           CompanionRoundButton(
             icon: AppIcons.history,
             label: l10n.companionLogTitle,
             grouped: true,
             active: _logOpen,
             // Over the half log too: the same key puts it away.
-            onTap: _logOpen ? _closeLog : _openLog,
+            onTap: _logOpen ? _closeLog : () => _openLog(full: true),
           ),
           if (!widget.sections) ...[
             const SizedBox(width: 8),
@@ -4402,6 +4574,101 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           SizedBox(width: widget.sections ? 44 : 96),
       ],
     );
+    // What she found and where she's working: links beside her words on her
+    // stage, over her input when the log is open.
+    final agentPill = switch (_agentPill) {
+      final pill? => CompanionPill(
+        icon: AppIcons.conversations,
+        label: pill.label,
+        tone: const Color(0xFF9FD8F2),
+        onTap: () {
+          _acted();
+          _openAgent(pill.sessionId);
+        },
+      ),
+      null => null,
+    };
+    // Erasing original words waits for the person's own tap, over the log too:
+    // the full log can be the room's view for as long as she's open.
+    Widget rawEraseCard({required bool shown}) => CompanionInvite(
+      ticket: rawErase == null || !shown ? null : 'raw-erase-${rawErase.id}',
+      mark: const Icon(AppIcons.delete, size: 20, color: Color(0xFFFFB4A8)),
+      text: rawErase == null ? '' : _rawEraseQuestion(l10n, rawErase),
+      accept: l10n.companionRawEraseYes,
+      decline: l10n.companionRawEraseNo,
+      remaining: rawEraseLeft,
+      total: const Duration(minutes: 5),
+      onAccept: () => _answerRawErase(rawErase, erase: true),
+      onDecline: () => _answerRawErase(rawErase, erase: false),
+    );
+    final links = <Widget>[
+      if (_homecomingId case final id? when _bubble != null && _bubble == _homecomingLine)
+        CompanionPill(
+          icon: AppIcons.postcards,
+          label: l10n.porchHomecomingOpen,
+          onTap: () {
+            _acted();
+            _openPostcard(id);
+          },
+        ),
+      if (_bubble != null)
+        for (final result in _lookupResults)
+          CompanionPill(
+            icon: AppIcons.search,
+            label: l10n.companionLookupViewSources(result.placeName),
+            onTap: () {
+              if (_bubble == null || !_lookupResults.contains(result)) {
+                return;
+              }
+              _acted();
+              unawaited(
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: result.taskId),
+                  ),
+                ),
+              );
+            },
+          ),
+      if (_bubble != null)
+        for (final id in _notesResults)
+          CompanionPill(
+            icon: AppIcons.document,
+            label: l10n.companionNotesView,
+            onTap: () {
+              if (_bubble == null || !_notesResults.contains(id)) {
+                return;
+              }
+              _acted();
+              unawaited(
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
+                  ),
+                ),
+              );
+            },
+          ),
+      if (_bubble != null)
+        for (final id in _mapResults)
+          CompanionPill(
+            icon: AppIcons.plan,
+            label: l10n.companionMapView,
+            onTap: () {
+              if (_bubble == null || !_mapResults.contains(id)) {
+                return;
+              }
+              _acted();
+              unawaited(
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
+                  ),
+                ),
+              );
+            },
+          ),
+    ];
     final room = Stack(
       fit: StackFit.expand,
       children: [
@@ -4454,12 +4721,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             secondary: _failedWithPack ? l10n.commonRetry : null,
             onSecondary: () => unawaited(_retryStage()),
           ),
-        Positioned(
-          top: padding.top + 8,
-          left: companionEdge,
-          right: companionEdge,
-          child: showStage ? GlassOverNativeView(child: topBar) : topBar,
-        ),
+        // The full log has its own, around her ball.
+        if (!(_logOpen && _logFull && showStage))
+          Positioned(
+            top: padding.top + 8,
+            left: companionEdge,
+            right: companionEdge,
+            child: showStage ? GlassOverNativeView(child: topBar) : topBar,
+          ),
         // Over her stage and top bar, under her input: she stays in sight
         // above the half log, and in its window over the full one.
         Positioned.fill(
@@ -4501,16 +4770,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         else if (_showHomeHint && _bubble == null && !inviting)
                           CompanionPill(icon: AppIcons.tip, label: l10n.companionTouchHintHome),
                         if (_voiceNotice case final notice?) CompanionPill(icon: AppIcons.tip, label: notice),
-                        if (_agentPill case final pill?)
-                          CompanionPill(
-                            icon: AppIcons.conversations,
-                            label: pill.label,
-                            tone: const Color(0xFF9FD8F2),
-                            onTap: () {
-                              _acted();
-                              _openAgent(pill.sessionId);
-                            },
-                          ),
+                        if (!_logOpen) ?agentPill,
                         if (!_logOpen && !_light && chatId != null)
                           CompanionAsk(key: ValueKey(chatId), sessionId: chatId),
                         CompanionMyLine(text: _myLine),
@@ -4526,75 +4786,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                             onPullBack: _openLog,
                           ),
                         ),
-                        if (_bubble != null)
-                          for (final result in _lookupResults)
-                            CompanionPill(
-                              icon: AppIcons.search,
-                              label: l10n.companionLookupViewSources(result.placeName),
-                              onTap: () {
-                                if (_bubble == null || !_lookupResults.contains(result)) {
-                                  return;
-                                }
-                                _acted();
-                                unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: result.taskId),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                        if (_bubble != null)
-                          for (final id in _notesResults)
-                            CompanionPill(
-                              icon: AppIcons.document,
-                              label: l10n.companionNotesView,
-                              onTap: () {
-                                if (_bubble == null || !_notesResults.contains(id)) {
-                                  return;
-                                }
-                                _acted();
-                                unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                        if (_bubble != null)
-                          for (final id in _mapResults)
-                            CompanionPill(
-                              icon: AppIcons.plan,
-                              label: l10n.companionMapView,
-                              onTap: () {
-                                if (_bubble == null || !_mapResults.contains(id)) {
-                                  return;
-                                }
-                                _acted();
-                                unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                        // Erasing original words waits for the person's own tap.
-                        CompanionInvite(
-                          ticket: rawErase == null ? null : 'raw-erase-${rawErase.id}',
-                          mark: const Icon(AppIcons.delete, size: 20, color: Color(0xFFFFB4A8)),
-                          text: rawErase == null ? '' : _rawEraseQuestion(l10n, rawErase),
-                          accept: l10n.companionRawEraseYes,
-                          decline: l10n.companionRawEraseNo,
-                          remaining: rawEraseLeft,
-                          total: const Duration(minutes: 5),
-                          onAccept: () => _answerRawErase(rawErase, erase: true),
-                          onDecline: () => _answerRawErase(rawErase, erase: false),
-                        ),
+                        if (!_logOpen) ...links,
+                        rawEraseCard(shown: !_logOpen),
                         CompanionInvite(
                           ticket: _adaptOffer == null || inviting || rawErase != null
                               ? null
@@ -4620,6 +4813,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                       ],
                     ),
                   ),
+                  if (_logOpen) ...[?agentPill, ...links, rawEraseCard(shown: true)],
                   // Her host asking for a go-ahead or an answer stays in reach over the
                   // open log: the turn waits on it.
                   if (_logOpen && !_light && chatId != null) CompanionAsk(key: ValueKey(chatId), sessionId: chatId),
@@ -4680,23 +4874,32 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     }
     final tabDuration = AppMotion.of(context, AppMotion.quick);
     final navDuration = AppMotion.of(context, AppMotion.standard);
+    final tabs = [
+      for (final tab in _CompanionTab.values)
+        if (tab != _CompanionTab.porch || social.ready) tab,
+    ];
     final sectionNav = CompanionSectionNav(
-      selected: _tab.index,
+      selected: max(0, tabs.indexOf(_tab)),
       overNativeView: _tab == _CompanionTab.room && showStage,
-      onSelect: (index) => _selectTab(_CompanionTab.values[index]),
+      onSelect: (index) => _selectTab(tabs[index]),
+      dots: {if (social.unread > 0) tabs.indexOf(_CompanionTab.porch)},
       items: [
-        (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
-        (
-          icon: AppIcons.bookmark,
-          activeIcon: AppIcons.bookmarkActive,
-          label: l10n.companionTabMemory,
-        ),
-        (icon: AppIcons.reminder, activeIcon: null, label: l10n.companionTabTasks),
-        (
-          icon: AppIcons.postLike,
-          activeIcon: AppIcons.postLikeActive,
-          label: l10n.companionTabHer,
-        ),
+        for (final tab in tabs)
+          switch (tab) {
+            _CompanionTab.room => (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
+            _CompanionTab.memory => (
+              icon: AppIcons.bookmark,
+              activeIcon: AppIcons.bookmarkActive,
+              label: l10n.companionTabMemory,
+            ),
+            _CompanionTab.tasks => (icon: AppIcons.reminder, activeIcon: null, label: l10n.companionTabTasks),
+            _CompanionTab.porch => (icon: AppIcons.porch, activeIcon: AppIcons.porchActive, label: l10n.porchTab),
+            _CompanionTab.her => (
+              icon: AppIcons.postLike,
+              activeIcon: AppIcons.postLikeActive,
+              label: l10n.companionTabHer,
+            ),
+          },
       ],
     );
     return Scaffold(
@@ -4768,6 +4971,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   final _visited = <_CompanionTab>{};
 
   Widget _sectionPage(BuildContext context, _CompanionTab tab) {
+    if (tab == _CompanionTab.porch) return PorchPage(herName: _name(context.l10n));
     if (tab == _CompanionTab.her) {
       final l10n = context.l10n;
       final groups = _panel(l10n, (action, {stage = false}) {
@@ -4811,8 +5015,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 }
 
-/// The pages of the 伙伴小屋 section, in the order of its bar.
-enum _CompanionTab { room, memory, tasks, her }
+/// The pages of the 伙伴小屋 section, in the order of its bar. 门廊 only
+/// once this phone's social side is up.
+enum _CompanionTab { room, memory, tasks, porch, her }
 
 /// The original Page's real pickers, captured for one submitted turn. An
 /// unrelated route or lifecycle exit retires it even if the room returns.
