@@ -99,15 +99,45 @@ void main() {
   }
 
   group('route and key reference rules', () {
-    test('route pattern and derived reference follow the official page', () {
-      for (final good in ['custom-mygw', 'custom-my-gw-2', 'a', 'acme1']) {
+    test('route pattern matches Hub providerIdSchema and rejects path traversal', () {
+      for (final good in [
+        'custom-mygw',
+        'custom-my-gw-2',
+        'a',
+        '0',
+        'acme1',
+        '1abc',
+        'my--gw',
+        'gw-',
+        'my_gw',
+        'my.gw',
+        'a.b_c-1',
+        'a' * 64,
+      ]) {
         expect(providerRoutePattern.hasMatch(good), isTrue, reason: good);
       }
-      for (final bad in ['', '1abc', 'Custom', 'my--gw', 'gw-', '-gw', 'my_gw', 'my gw']) {
+      for (final bad in [
+        '',
+        '.',
+        '..',
+        '.hidden',
+        '..hidden',
+        '../a',
+        'a/b',
+        'a/../b',
+        r'a\b',
+        '-gw',
+        '_gw',
+        'Custom',
+        'my gw',
+        'a' * 65,
+      ]) {
         expect(providerRoutePattern.hasMatch(bad), isFalse, reason: bad);
       }
       expect(deriveProviderKeyRef('custom-mygw'), 'CUSTOM_MYGW_API_KEY');
       expect(deriveProviderKeyRef('custom-my-gw-2'), 'CUSTOM_MY_GW_2_API_KEY');
+      expect(deriveProviderKeyRef('my_gw'), 'MY_GW_API_KEY');
+      expect(deriveProviderKeyRef('my.gw'), 'MY_GW_API_KEY');
     });
 
     test('protocols round-trip their wire names', () {
@@ -330,6 +360,88 @@ void main() {
         }),
       );
     });
+
+    test('DSH 0.3.0 provider-row supports Hub-aligned route ids end to end', () async {
+      const hubRoute = '1_team.gw';
+      const rowTarget = ConfigurableProvider(
+        provider: hubRoute,
+        displayName: 'Team Hub Gateway',
+        settingsNs: 'provider-row',
+        settingsPath: [],
+      );
+      Map<String, Object?> hubRowView({int revision = 7}) => {
+        'ns': 'provider-row',
+        'revision': revision,
+        'value': {
+          'provider': hubRoute,
+          'api': 'openai-completions',
+          'baseURL': 'https://hub-gw.example/v1',
+          'models': [
+            {'id': 'hub-model', 'contextWindow': 131072},
+          ],
+        },
+        'user': <String, Object?>{},
+        'base': {'provider': hubRoute},
+      };
+      host.handlers['settings/describe'] = (_) => ok({
+        'writable': true,
+        'namespaces': [hubRowView()],
+      });
+      final writes = <Map<String, Object?>>[];
+      host.handlers['settings/mutate'] = (args) {
+        writes.add(args);
+        return ok(hubRowView(revision: 8));
+      };
+      final client = await connect();
+      final settings = (await client.providerSettings(target: rowTarget))!;
+      expect(settings.revision, 7);
+      expect(settings.profiles.single.route, hubRoute);
+      expect(settings.profiles.single.baseUrl, 'https://hub-gw.example/v1');
+
+      await client.updateProvider(
+        hubRoute,
+        target: rowTarget,
+        expectedRevision: 7,
+        displayName: 'Updated Hub GW',
+      );
+      await client.setModelOverride(
+        hubRoute,
+        'hub-model',
+        const ModelOverride(contextWindow: 262144),
+        target: rowTarget,
+        expectedRevision: 8,
+      );
+      await client.clearModelOverride(
+        hubRoute,
+        'hub-model',
+        target: rowTarget,
+        last: true,
+        expectedRevision: 8,
+      );
+      expect(writes.map((w) => w['ns']), everyElement('provider-row'));
+      expect(writes.map((w) => w['ops']), [
+        [
+          {
+            'op': 'set',
+            'path': ['displayName'],
+            'value': 'Updated Hub GW',
+          },
+        ],
+        [
+          {
+            'op': 'set',
+            'path': ['modelOverrides', 'hub-model'],
+            'value': {'contextWindow': 262144},
+          },
+        ],
+        [
+          {
+            'op': 'unset',
+            'path': ['modelOverrides'],
+          },
+        ],
+      ]);
+    });
   });
 
   group('write', () {
@@ -522,8 +634,10 @@ void main() {
 
     test('invalid routes never reach the wire', () async {
       final client = await connect();
-      expect(() => client.saveProvider(const ProviderProfile(route: 'My GW')), throwsArgumentError);
-      expect(() => client.removeProvider('1x'), throwsArgumentError);
+      for (final bad in ['My GW', '.', '..', '../evil', 'a/b', r'a\b', '-bad', '_bad', 'a' * 65]) {
+        expect(() => client.saveProvider(ProviderProfile(route: bad)), throwsArgumentError, reason: bad);
+        expect(() => client.removeProvider(bad), throwsArgumentError, reason: bad);
+      }
       expect(mutations, isEmpty);
     });
 

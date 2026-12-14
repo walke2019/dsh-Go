@@ -110,4 +110,64 @@ void main() {
       'models/initializeDefaultModel',
     ]);
   });
+
+  for (final absence in ['http-404', 'gateway-unavailable']) {
+    test('default model initialization falls back to session namespace on 0.2.2 ($absence)', () async {
+      final host = await FakeDsh.start();
+      addTearDown(host.close);
+      if (absence == 'gateway-unavailable') {
+        host.handlers['models/initializeDefaultModel'] = (_) => {
+          'ok': false,
+          'error': {
+            'code': 'gateway/invocation-unavailable',
+            'message': 'not exported',
+            'details': {'endpoint': 'models/initializeDefaultModel'},
+          },
+        };
+      }
+      host.handlers['session/initializeDefaultModel'] = (_) => {'ok': true};
+      final client = await DshClient.connect(
+        baseUri: host.baseUri,
+        token: FakeDsh.token,
+      );
+      addTearDown(client.close);
+      await DshAccountApi(
+        client,
+        callbackOrigin: host.baseUri.toString(),
+      ).initializeDefaultModel();
+      expect(host.rpcCalls.map((call) => call['method']), [
+        'models/initializeDefaultModel',
+        'session/initializeDefaultModel',
+      ]);
+    });
+  }
+
+  test('default model initialization does not fall back on non-absence failures', () async {
+    final host = await FakeDsh.start();
+    addTearDown(host.close);
+    host.handlers['models/initializeDefaultModel'] = (_) => {
+      'ok': false,
+      'error': {
+        'code': 'models/provider-models-unavailable',
+        'message': 'provider failed',
+        'details': <String, Object?>{},
+      },
+    };
+    host.handlers['session/initializeDefaultModel'] = (_) => {'ok': true};
+    final client = await DshClient.connect(
+      baseUri: host.baseUri,
+      token: FakeDsh.token,
+    );
+    addTearDown(client.close);
+    await expectLater(
+      DshAccountApi(
+        client,
+        callbackOrigin: host.baseUri.toString(),
+      ).initializeDefaultModel(),
+      throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'models/provider-models-unavailable')),
+    );
+    expect(host.rpcCalls.map((call) => call['method']), [
+      'models/initializeDefaultModel',
+    ]);
+  });
 }

@@ -47,9 +47,11 @@ enum ProviderApi {
 }
 
 /// A route id usable both as a settings key and as the stem of a credential
-/// reference (the official page's `ROUTE_PATTERN`): lower-case, starts with a
-/// letter, single hyphens.
-final RegExp providerRoutePattern = RegExp(r'^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$');
+/// reference (aligned with Mothership Hub's `providerIdSchema`): 1-64 chars,
+/// starting with a lower-case letter or digit, followed by lower-case
+/// letters, digits, dots, underscores or hyphens. Starting with `[a-z0-9]`
+/// and disallowing `/` / `\` also prevents `.` / `..` / path traversal.
+final RegExp providerRoutePattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
 
 /// The credential reference the official page derives for [route]
 /// (`deriveKeyRef`): `custom-my-gw` → `CUSTOM_MY_GW_API_KEY`.
@@ -690,7 +692,7 @@ extension ProvidersApi on DshClient {
       throw ArgumentError.value(
         route,
         'route',
-        'lower-case letters, digits and single hyphens, starting with a letter',
+        '1-64 lower-case letters, digits, dots, underscores or hyphens, starting with a letter or digit',
       );
     }
   }

@@ -48,7 +48,11 @@ class MothershipRelayBackend implements RelayBackend {
   final bool _ownsHttp;
 
   final Map<DshClient, StreamSubscription<DshConnectionState>> _stateSubs = {};
+  final Map<DshClient, RelayStateCallback?> _stateCallbacks = {};
   final Set<DshClient> _ownedClients = {};
+  final Set<DshClient> _unauthorizedClients = {};
+
+  static const _sessionExpiredError = HostLinkError(HostLinkErrorKind.authFailed, 'Instance session expired, tap retry');
 
   static const _muxOptions = MuxOptions(
     retryCaps: [
@@ -227,6 +231,7 @@ class MothershipRelayBackend implements RelayBackend {
           online: item['isOnline'] == true,
           platform: item['os']?.toString(),
           harnessVersion: item['dshVersion']?.toString(),
+          fingerprint: 'mothership:$id',
           trust: RelayTrust.pinned,
         ),
       );
@@ -240,9 +245,23 @@ class MothershipRelayBackend implements RelayBackend {
   @override
   Future<void> forgetHost(RelayHost host) async {}
 
+  Future<void> _retireClient(DshClient client) {
+    _ownedClients.remove(client);
+    _unauthorizedClients.remove(client);
+    _stateCallbacks.remove(client);
+    unawaited(_stateSubs.remove(client)?.cancel());
+    return client.close().catchError((_) {});
+  }
+
   @override
   bool reconnect(DshClient client) {
     if (!_ownedClients.contains(client)) return false;
+    if (client.mux.state == DshConnectionState.unauthorized ||
+        client.mux.state == DshConnectionState.closed ||
+        _unauthorizedClients.contains(client)) {
+      unawaited(_retireClient(client));
+      return false;
+    }
     client.mux.reconnect();
     return true;
   }
@@ -250,8 +269,21 @@ class MothershipRelayBackend implements RelayBackend {
   @override
   Future<bool> probe(DshClient client) async {
     if (!_ownedClients.contains(client)) return true;
+    if (client.mux.state == DshConnectionState.unauthorized || _unauthorizedClients.contains(client)) {
+      final onState = _stateCallbacks[client];
+      await _retireClient(client);
+      onState?.call(RelayConnectionState.failed, _sessionExpiredError);
+      return false;
+    }
     final health = await client.connection.checkHealth();
+    if (!_ownedClients.contains(client)) return false;
     if (health == DshHealth.ok) return true;
+    if (health == DshHealth.unauthorized) {
+      final onState = _stateCallbacks[client];
+      await _retireClient(client);
+      onState?.call(RelayConnectionState.failed, _sessionExpiredError);
+      return false;
+    }
     client.mux.reconnect();
     return false;
   }
@@ -313,23 +345,25 @@ class MothershipRelayBackend implements RelayBackend {
       readyTimeout: const Duration(seconds: 25),
     );
     _ownedClients.add(client);
+    _stateCallbacks[client] = onState;
     onState?.call(RelayConnectionState.connected, null);
 
     _stateSubs[client] = client.mux.states.listen((muxState) {
       switch (muxState) {
         case DshConnectionState.connected:
+          _unauthorizedClients.remove(client);
           onState?.call(RelayConnectionState.connected, null);
         case DshConnectionState.connecting:
           onState?.call(RelayConnectionState.connecting, null);
         case DshConnectionState.reconnecting:
           onState?.call(RelayConnectionState.reconnecting, null);
         case DshConnectionState.unauthorized:
-          onState?.call(
-            RelayConnectionState.failed,
-            const HostLinkError(HostLinkErrorKind.authFailed, 'Instance session expired, tap retry'),
-          );
+          _unauthorizedClients.add(client);
+          onState?.call(RelayConnectionState.failed, _sessionExpiredError);
         case DshConnectionState.closed:
           _ownedClients.remove(client);
+          _unauthorizedClients.remove(client);
+          _stateCallbacks.remove(client);
           unawaited(_stateSubs.remove(client)?.cancel());
           onState?.call(RelayConnectionState.disconnected, null);
         case DshConnectionState.idle:
@@ -345,6 +379,8 @@ class MothershipRelayBackend implements RelayBackend {
     }
     _stateSubs.clear();
     _ownedClients.clear();
+    _stateCallbacks.clear();
+    _unauthorizedClients.clear();
     if (_ownsHttp) _http.close(force: true);
   }
 
