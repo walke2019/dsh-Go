@@ -47,7 +47,9 @@ private_file() { # FILE: must exist, readable only by us
 
 new_secret() { # FILE PREFIX: 32 random bytes, base64url, into a new 600 file
   mkdir -p "$(dirname "$1")"
-  (umask 077; python3 -c 'import secrets,sys; sys.stdout.write(sys.argv[1] + secrets.token_urlsafe(32))' "$2" >"$1")
+  local value
+  value=$(python3 -c 'import secrets,sys; sys.stdout.write(sys.argv[1] + secrets.token_urlsafe(32))' "$2")
+  (umask 077; printf '%s' "$value" >"$1")
   chmod 600 "$1"
 }
 
@@ -104,7 +106,10 @@ case "$cmd" in
     expires=null out=''
     while [[ $# -gt 0 ]]; do
       case "$1" in
-        --expires) [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--expires YYYY-MM-DD"; expires="\"$2T00:00:00Z\""; shift 2 ;;
+        --expires)
+          [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--expires YYYY-MM-DD"
+          python3 -c 'from datetime import date; import sys; date.fromisoformat(sys.argv[1])' "$2" 2>/dev/null || die "--expires YYYY-MM-DD"
+          expires="\"$2T00:00:00Z\""; shift 2 ;;
         --out) out=${2:?--out needs a file}; shift 2 ;;
         *) usage ;;
       esac

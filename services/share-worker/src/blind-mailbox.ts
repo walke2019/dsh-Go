@@ -1,5 +1,5 @@
 // One public card and one bounded queue of opaque ciphertext per fishId.
-import { json, jsonText, readCapped } from './api';
+import { failureCategory, json, jsonText, readCapped } from './api';
 import type { Env } from './env';
 import { FISH_CARD_LIMIT, canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
 import { burstAllowed, clientKey } from './limits';
@@ -17,7 +17,7 @@ const METHODS: Record<string, string[]> = { card: ['GET', 'PUT', 'DELETE'], mail
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const error = (status: number, code: string) => json(status, { error: code });
+const error = (status: number, code: string, extra?: Record<string, string>) => json(status, { error: code }, extra);
 const done = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
 function parse(bytes: Uint8Array): unknown {
@@ -54,21 +54,27 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
   const ns = env.BLIND_MAILBOX;
   if (!ns) return error(503, 'internal');
   const url = 'https://mailbox/' + action;
+  let stage = 'request';
   try {
-    if (action === 'card' && method === 'GET') return await ns.get(ns.idFromName(fishId)).fetch(url);
+    if (action === 'card' && method === 'GET') {
+      stage = 'mailbox';
+      return await ns.get(ns.idFromName(fishId)).fetch(url);
+    }
 
     if (action === 'mail' && method === 'POST') {
       const client = await sha256('dsh.fish.mail.quota.v1\n' + clientKey(request));
-      if (!await burstAllowed(env.FISH_MAIL_LIMIT, client)) return error(429, 'rate_limited');
+      if (!await burstAllowed(env.FISH_MAIL_LIMIT, client)) return error(429, 'rate_limited', { 'Retry-After': '60' });
       const bytes = await readCapped(request, FRAME_LIMIT);
       if (!bytes) return error(413, 'too_large');
       if (!bytes.length) return error(400, 'bad_request');
       const quotas = env.FISH_MAIL_QUOTA;
       if (!quotas) return error(503, 'internal');
+      stage = 'quota';
       const quota = await quotas.get(quotas.idFromName(client)).fetch('https://quota/reserve', {
         method, body: String(bytes.length),
       });
       if (!quota.ok) return quota;
+      stage = 'mailbox';
       return await ns.get(ns.idFromName(fishId)).fetch(url, { method, headers: { 'X-Fish-Source': client }, body: bytes });
     }
 
@@ -94,9 +100,11 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
       if (!Array.isArray(ack?.ids) || !ack.ids.every(id => typeof id === 'string')) return error(400, 'bad_request');
       body = JSON.stringify(ack.ids.filter(id => id.length === 36));
     }
+    stage = 'mailbox';
     return await ns.get(ns.idFromName(fishId)).fetch(url, { method, headers, body });
-  } catch {
-    // Binding or runtime failures are opaque. Do not log bodies, headers or IPs.
+  } catch (cause) {
+    // Keep only bounded runtime flags; exception text can contain request data.
+    console.error('fish mailbox failed', { method, action, stage, category: failureCategory(cause) });
     return error(503, 'internal');
   }
 }
@@ -139,13 +147,16 @@ export class BlindMailbox {
     }
   }
 
-  private removeFrames(where: string, value: string | number): void {
+  private removeFrames(where: string, value: string | number): boolean {
     const { sql } = this.state.storage;
     let freed = 0;
-    for (const { bytes } of sql.exec<{ bytes: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes', value)) {
+    let removed = false;
+    for (const { bytes, at } of sql.exec<{ bytes: number; at: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes, at', value)) {
       freed += bytes;
+      removed ||= at + WEEK === this.scheduledAlarm;
     }
     if (this.frameBytes !== undefined) this.frameBytes -= freed;
+    return removed;
   }
 
   private expire(now: number): void {
@@ -156,10 +167,10 @@ export class BlindMailbox {
     sql.exec('DELETE FROM seen WHERE until <= ?', now);
   }
 
-  private async schedule(now?: number): Promise<void> {
+  private async schedule(now?: number, minLifetime = WINDOW + 1): Promise<void> {
     const previous = this.scheduledAlarm;
-    // After expiry, non-ACK requests only add deadlines at least WINDOW + 1 away.
-    if (now !== undefined && previous !== undefined && now < previous && previous <= now + WINDOW + 1) return;
+    // A future minimum survives when this request cannot add an earlier deadline.
+    if (now !== undefined && previous !== undefined && now < previous && previous <= now + minLifetime) return;
     this.scheduledAlarm = undefined;
     const { next } = this.state.storage.sql.exec<{ next: number | null }>(
       'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
@@ -200,6 +211,8 @@ export class BlindMailbox {
     const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
     this.schema();
     const now = this.now();
+    let removedMinimum = false;
+    let minLifetime = body ? WEEK : WINDOW + 1;
     const result = this.transaction(() => {
       this.expire(now);
       const sql = storage.sql;
@@ -209,9 +222,9 @@ export class BlindMailbox {
           'SELECT COUNT(*) AS frames, COALESCE(SUM(f.bytes), 0) AS bytes FROM frame_sources AS s JOIN frames AS f ON f.id = s.id WHERE s.source = ?',
           source,
         ).one();
-        if (pending.frames >= SOURCE_FRAMES || pending.bytes + body.length > SOURCE_BYTES) return error(429, 'mailbox_full');
+        if (pending.frames >= SOURCE_FRAMES || pending.bytes + body.length > SOURCE_BYTES) return error(429, 'mailbox_full', { 'Retry-After': '300' });
         const used = this.usedBytes();
-        if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
+        if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full', { 'Retry-After': '300' });
         const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         const id = crypto.randomUUID();
         sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', id, now, encoded, body.length);
@@ -225,7 +238,9 @@ export class BlindMailbox {
       const sig = request.headers.get('X-Fish-Sig')!;
       if (sql.exec('SELECT 1 FROM seen WHERE sig = ?', sig).toArray().length) return error(401, 'bad_signature');
       // Future-dated signatures remain replayable through their own inclusive time window.
-      sql.exec('INSERT INTO seen VALUES (?, ?)', sig, Math.max(now, time) + WINDOW + 1);
+      const until = Math.max(now, time) + WINDOW + 1;
+      sql.exec('INSERT INTO seen VALUES (?, ?)', sig, until);
+      minLifetime = until - now;
       if (action === '/card') {
         if (method === 'PUT') storage.kv.put('card', data);
         else storage.kv.delete('card');
@@ -233,7 +248,7 @@ export class BlindMailbox {
         const ids = JSON.parse(data) as string[];
         // Keep each SQLite bound value well below its 2 MiB limit.
         for (let offset = 0; offset < ids.length; offset += 500) {
-          this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
+          removedMinimum = this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500))) || removedMinimum;
         }
       } else {
         const frames = sql.exec('SELECT id, at, body FROM frames ORDER BY at, rowid').toArray();
@@ -241,7 +256,7 @@ export class BlindMailbox {
       }
       return done();
     });
-    await this.schedule(action === '/mail/ack' ? undefined : now);
+    await this.schedule(removedMinimum ? undefined : now, result.ok ? minLifetime : Infinity);
     return result;
   }
 }

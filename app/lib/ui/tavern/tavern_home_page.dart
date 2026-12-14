@@ -1,5 +1,4 @@
-// 酒馆's home (docs/design/roleplay-ui.md §1, roleplay-roadmap.md §4), in four
-// sections: 书架 (the chats to pick up again, then every character), 对话
+// 酒馆's home (docs/design/roleplay.md), in four sections: 书架 (the chats to pick up again, then every character), 对话
 // (every chat, newest first), 资源库 (what a story is built with) and 我的
 // (酒馆设置). Back returns to 工作; the 模式 key switches elsewhere.
 
@@ -9,6 +8,7 @@ import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_mode_state.dart';
 import '../../tavern/tavern_provider.dart';
@@ -17,6 +17,7 @@ import '../../tavern/tavern_quick_replies.dart';
 import '../bots/bot_format.dart' show shortTime;
 import '../common/app_sheet.dart';
 import '../common/capsule_chip.dart';
+import '../common/edge_fade.dart';
 import '../common/fluid_bits.dart';
 import '../common/search_capsule.dart';
 import '../features/feature_kit.dart';
@@ -289,20 +290,22 @@ class _TavernHomePageState extends ConsumerState<TavernHomePage> with SingleTick
                     ),
                   if (tags.isNotEmpty) ...[
                     if (searchable) const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      key: const ValueKey('tavern-tags'),
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final tag in [null, ...tags]) ...[
-                            CapsuleChoiceChip(
-                              label: tag ?? l10n.tavernAllTags,
-                              selected: _tag == tag,
-                              onSelected: () => setState(() => _tag = tag),
-                            ),
-                            const SizedBox(width: 8),
+                    HorizontalEdgeFade(
+                      child: SingleChildScrollView(
+                        key: const ValueKey('tavern-tags'),
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final tag in [null, ...tags]) ...[
+                              CapsuleChoiceChip(
+                                label: tag ?? l10n.tavernAllTags,
+                                selected: _tag == tag,
+                                onSelected: () => setState(() => _tag = tag),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ],
@@ -449,7 +452,7 @@ class _TavernHomePageState extends ConsumerState<TavernHomePage> with SingleTick
   }
 
   /// 资源库: what stories are built with: presets, lorebooks, regex scripts,
-  /// personas and quick replies (roleplay-roadmap.md §4).
+  /// personas and quick replies.
   Widget _library() {
     final l10n = context.l10n;
     final persona = ref.watch(tavernPersonaSelectionProvider(null)).value?.persona;
@@ -769,7 +772,8 @@ class _CharacterTile extends ConsumerWidget {
         onTap: picked != null ? onPick : () => Navigator.of(context).push(TavernCharacterPage.route(character.id)),
         onLongPress: picked != null
             ? null
-            : () => unawaited(
+            : feelPress(
+                () => unawaited(
                 showTavernActions(context, [
                   (
                     favorite ? AppIcons.favoriteActive : AppIcons.favorite,
@@ -787,6 +791,7 @@ class _CharacterTile extends ConsumerWidget {
                     () => deleteTavernCharacter(context, ref, character),
                   ),
                 ]),
+              ),
               ),
         behavior: HitTestBehavior.opaque,
         // Gives under the finger as the app's cards do; the tap stays the detector's.

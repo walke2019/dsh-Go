@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../companion/social/social_models.dart';
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
 import '../../common/brief_notice.dart';
@@ -88,6 +89,7 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final needsCard = ref.watch(companionSocialProvider.select((s) => s.card == null));
     final card = widget.neighbor.card;
     final owner = card.ownerAlias.trim().isEmpty ? card.fishName : card.ownerAlias.trim();
     return SafeArea(
@@ -154,14 +156,16 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(kSheetGutter, 20, kSheetGutter, 10),
                 child: FilledButton(
-                  onPressed: _leaving ? null : () => unawaited(_go()),
+                  onPressed: _leaving || needsCard ? null : () => unawaited(_go()),
                   child: Text(l10n.porchVisitGo),
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 0, kSheetGutter + 8, 16),
                 child: Text(
-                  l10n.porchVisitCost,
+                  needsCard
+                      ? '${l10n.porchPairNeedsCard}\n${l10n.porchVisitCost}'
+                      : l10n.porchVisitCost,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary, height: 1.5),
                 ),
@@ -288,6 +292,10 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
 
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;
+    if (ref.read(companionSocialProvider).card == null) {
+      setState(() => _scan = false);
+      return;
+    }
     setState(() => _busy = true);
     SocialPendingPair? pending;
     try {
@@ -324,8 +332,9 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final state = ref.watch(companionSocialProvider);
-    final paired = state.neighbors.where((n) => n.card.fishId == _sentTo).firstOrNull;
-    final pending = paired == null ? _pending(state) : null;
+    // A rescan of a saved neighbor (repairing a reinstall) waits for their answer first.
+    final pending = _pending(state);
+    final paired = pending == null ? state.neighbors.where((n) => n.card.fishId == _sentTo).firstOrNull : null;
     final Widget body;
     if (paired != null) {
       body = _Paired(key: const ValueKey('paired'), neighbor: paired);
@@ -391,17 +400,40 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   }
 }
 
-class _CodePane extends ConsumerWidget {
+class _CodePane extends ConsumerStatefulWidget {
   const _CodePane({super.key, required this.invite});
 
   final Future<SocialInvite?> Function() invite;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_CodePane> createState() => _CodePaneState();
+}
+
+class _CodePaneState extends ConsumerState<_CodePane> {
+  /// Neighbors from before the code went up: the code takes several friends,
+  /// and the rest are listed under it as they arrive.
+  late final Set<String> _before;
+
+  @override
+  void initState() {
+    super.initState();
+    _before = {for (final n in ref.read(companionSocialProvider).neighbors) n.card.fishId};
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final card = ref.watch(companionSocialProvider.select((s) => s.card));
+    final arrived = ref.watch(
+      companionSocialProvider.select(
+        (s) => [
+          for (final n in s.neighbors)
+            if (!_before.contains(n.card.fishId)) n.card.fishName,
+        ].join('、'),
+      ),
+    );
     if (card == null) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 8, kSheetGutter + 8, 8),
@@ -413,7 +445,7 @@ class _CodePane extends ConsumerWidget {
       );
     }
     return FutureBuilder<SocialInvite?>(
-      future: invite(),
+      future: widget.invite(),
       builder: (context, snap) {
         final invite = snap.data;
         final minutes = invite == null ? 0 : (invite.expiresAt.difference(DateTime.now()).inSeconds / 60).ceil();
@@ -450,6 +482,20 @@ class _CodePane extends ConsumerWidget {
             Text(
               invite == null ? ' ' : l10n.porchPairExpiry(minutes),
               style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+            AnimatedSize(
+              duration: AppMotion.of(context, AppMotion.standard),
+              curve: AppMotion.collapseCurve,
+              child: arrived.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(kSheetGutter, 6, kSheetGutter, 0),
+                      child: Text(
+                        l10n.porchPairArrived(arrived),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
             ),
             const SizedBox(height: 16),
             FilledButton.tonalIcon(
@@ -720,10 +766,26 @@ class _NeighborSheet extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 6),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: colors.danger),
-              onPressed: () => unawaited(_remove(context, ref, neighbor)),
-              child: Text(l10n.porchNeighborRemove),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: () => porchAction(
+                    context,
+                    () => ref
+                        .read(companionSocialProvider.notifier)
+                        .setPinned(fishId, pinned: !neighbor.pinned),
+                  ),
+                  icon: Icon(neighbor.pinned ? AppIcons.pinActive : AppIcons.pin, size: 16),
+                  label: Text(neighbor.pinned ? l10n.porchNeighborUnpin : l10n.porchNeighborPin),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: colors.danger),
+                  onPressed: () => unawaited(_remove(context, ref, neighbor)),
+                  child: Text(l10n.porchNeighborRemove),
+                ),
+              ],
             ),
           ],
         ),
@@ -741,6 +803,50 @@ String visitPaceLabel(L10n l10n, SocialPace pace) => switch (pace.pace) {
   VisitPace.weekly => l10n.porchPaceWeekly,
   VisitPace.custom => l10n.porchPaceEveryDays(pace.customDays),
 };
+
+Future<void> showHostCapSheet(BuildContext context) =>
+    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _HostCapSheet());
+
+class _HostCapSheet extends ConsumerWidget {
+  const _HostCapSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final cap = ref.watch(companionSocialProvider.select((s) => s.hostDailyCap));
+    final social = ref.read(companionSocialProvider.notifier);
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetHeader(l10n.porchHostCap),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: kSheetGutter),
+            child: SegmentedPill<int>(
+              segments: [
+                PillSegment(0, l10n.porchPaceCapNone),
+                for (final n in const [3, 5, 10]) PillSegment(n, l10n.porchPaceCapTimes(n)),
+              ],
+              selected: cap ?? 0,
+              onChanged: (n) => porchAction(context, () => social.setHostDailyCap(n == 0 ? null : n)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 14, kSheetGutter + 8, 20),
+            child: Text(
+              l10n.porchHostCapNote,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary, height: 1.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 Future<void> showPaceSheet(BuildContext context) =>
     showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _PaceSheet());
@@ -849,12 +955,12 @@ class _Stepper extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: [
       IconButton(
-        onPressed: onLess,
+        onPressed: feelTap(onLess, Haptic.tick),
         icon: const Icon(AppIcons.decrement, size: 16),
         visualDensity: VisualDensity.compact,
       ),
       IconButton(
-        onPressed: onMore,
+        onPressed: feelTap(onMore, Haptic.tick),
         icon: const Icon(AppIcons.increment, size: 16),
         visualDensity: VisualDensity.compact,
       ),

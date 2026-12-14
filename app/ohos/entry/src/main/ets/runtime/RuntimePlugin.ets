@@ -1,4 +1,3 @@
-// 未经 HarmonyOS SDK 编译、未在真机核实；通道签名已核固定 oh-flutter e5f752d。
 import { FlutterPlugin, FlutterPluginBinding } from '@ohos/flutter_ohos/src/main/ets/embedding/engine/plugins/FlutterPlugin';
 import MethodCall from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodCall';
 import MethodChannel, { MethodCallHandler, MethodResult } from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodChannel';
@@ -176,6 +175,7 @@ export class RuntimePlugin implements FlutterPlugin, MethodCallHandler, StreamHa
     }
     // Preview must not trigger pending recovery writes through initialization.
     if (call.method === 'lastKnownGood') { result.success(await controller.lastKnownGood()); return; }
+    if (call.method === 'thirdPartyPlugins') { result.success(await controller.thirdPartyPlugins()); return; }
     if (call.method === 'reminderAccess') { result.success(controller.reminderAccess()); return; }
     // Linux status is read-only and never enters installer/recovery initialization.
     if (call.method === 'getLinuxStatus') { result.success(await controller.getLinuxStatus()); return; }
@@ -250,6 +250,7 @@ export class RuntimePlugin implements FlutterPlugin, MethodCallHandler, StreamHa
       case 'failureLog': result.success(controller.failureLog()); return;
 
       case 'restoreLastKnownGood': result.success(await controller.restoreLastKnownGood()); return;
+      case 'disableThirdPartyPlugins': result.success(await controller.disableThirdPartyPlugins()); return;
       case 'storageStatus':
         result.success(new Map<string, Object | null>([['granted', false], ['permission', false], ['legacy', false], ['guestPath', '']])); return;
       case 'networkMetered': result.success(await controller.networkMetered()); return;

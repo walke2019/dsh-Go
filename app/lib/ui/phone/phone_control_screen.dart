@@ -340,6 +340,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
   @override
   Widget build(BuildContext context) {
     if (ref.watch(operatingSystemProvider) == 'ios') return _buildIOS();
+    ref.watch(phoneSettingsObservingProvider);
     final l10n = context.l10n;
     final state = ref.watch(phoneProvider);
     final dismiss = state.policies?.autoDismissEnabled;
@@ -402,35 +403,40 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
           ),
         if (status.taskInterruption.visible) ...[
           const SizedBox(height: 12),
-          ListPageCard(
-            children: [
-              ListPageRow(
-                key: const ValueKey('phone-task-interruption'),
-                icon: AppIcons.paused,
-                title: l10n.phoneInterruptionTitle,
-                subtitle: status.taskInterruption.state == 'loading'
-                    ? l10n.phoneInterruptionLoading
-                    : status.taskInterruption.state == 'corrupt'
-                    ? l10n.phoneInterruptionCorrupt
-                    : status.taskInterruption.state == 'error'
-                    ? l10n.phoneInterruptionStorageError
-                    : l10n.phoneInterruptionHint(status.taskInterruption.count),
-                trailing: status.taskInterruption.state == 'loading'
-                    ? null
-                    : FixButton(
-                        key: const ValueKey('phone-task-interruption-action'),
-                        label: status.taskInterruption.state == 'corrupt'
-                            ? l10n.phoneInterruptionRebuild
-                            : status.taskInterruption.canAcknowledge
-                            ? l10n.phoneInterruptionAcknowledge
-                            : l10n.phoneInterruptionRetry,
-                        onPressed: !ready || _interruptionBusy
-                            ? null
-                            : () => _taskInterruptionAction(status.taskInterruption.batchToken),
-                      ),
-              ),
-            ],
-          ),
+          // An earlier process's records are only a hint; storage states still refuse calls.
+          if (status.taskInterruption.state == 'ready')
+            _InterruptionNote(
+              status.taskInterruption,
+              onAcknowledge: !ready || _interruptionBusy
+                  ? null
+                  : () => _taskInterruptionAction(status.taskInterruption.batchToken),
+            )
+          else
+            ListPageCard(
+              children: [
+                ListPageRow(
+                  key: const ValueKey('phone-task-interruption'),
+                  icon: AppIcons.paused,
+                  title: l10n.phoneInterruptionTitle,
+                  subtitle: status.taskInterruption.state == 'loading'
+                      ? l10n.phoneInterruptionLoading
+                      : status.taskInterruption.state == 'corrupt'
+                      ? l10n.phoneInterruptionCorrupt
+                      : l10n.phoneInterruptionStorageError,
+                  trailing: status.taskInterruption.state == 'loading'
+                      ? null
+                      : FixButton(
+                          key: const ValueKey('phone-task-interruption-action'),
+                          label: status.taskInterruption.state == 'corrupt'
+                              ? l10n.phoneInterruptionRebuild
+                              : l10n.phoneInterruptionRetry,
+                          onPressed: !ready || _interruptionBusy
+                              ? null
+                              : () => _taskInterruptionAction(status.taskInterruption.batchToken),
+                        ),
+                ),
+              ],
+            ),
         ],
         if (task.active) ...[
           const SizedBox(height: 12),
@@ -1040,6 +1046,39 @@ class _BlockerNote extends ConsumerWidget {
   }
 }
 
+/// The last task an earlier App process could not finish: when, which tool and what it was
+/// doing, so the person can check that app before clearing the record.
+class _InterruptionNote extends StatelessWidget {
+  const _InterruptionNote(this.interruption, {required this.onAcknowledge});
+
+  final PhoneTaskInterruption interruption;
+  final VoidCallback? onAcknowledge;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final local = MaterialLocalizations.of(context);
+    final at = interruption.lastAt;
+    final summary = [
+      if (at != null) '${local.formatShortMonthDay(at)} ${local.formatTimeOfDay(TimeOfDay.fromDateTime(at))}',
+      if (interruption.lastTool.isEmpty) l10n.phoneInterruptionUnknownAction else interruption.lastTool,
+      if (interruption.lastDetail.isNotEmpty) interruption.lastDetail,
+    ].join(' · ');
+    return PhoneNote(
+      key: const ValueKey('phone-task-interruption'),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      icon: AppIcons.paused,
+      title: l10n.phoneInterruptionNoticeTitle,
+      text: '$summary\n${l10n.phoneInterruptionHint(interruption.count)}',
+      action: FixButton(
+        key: const ValueKey('phone-task-interruption-action'),
+        label: l10n.phoneInterruptionAcknowledge,
+        onPressed: onAcknowledge,
+      ),
+    );
+  }
+}
+
 /// Shown while the switch is off: what turning it on gives, in three lines.
 class _WhatItDoes extends StatelessWidget {
   const _WhatItDoes();
@@ -1145,7 +1184,7 @@ class _YoursGroup extends ConsumerWidget {
   }
 }
 
-/// 手机技能 · 已学会 6 项 · 2 份待确认 (docs/design/phone-skills.md §6.1).
+/// 手机技能 · 已学会 6 项 · 2 份待确认 (docs/design/phone-control.md).
 class _SkillsRow extends ConsumerWidget {
   const _SkillsRow();
 

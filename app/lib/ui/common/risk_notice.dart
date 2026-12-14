@@ -1,5 +1,5 @@
 // Risk notices: what happens before an action that widens what AI may do on
-// its own, or hands it private data (docs/design/risk-notices-and-ask-ai.md).
+// its own, or hands it private data.
 //
 //   high    每次确认  every time; the main key in the danger colour, nothing
 //                     to silence it
@@ -33,6 +33,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/ask_ai.dart';
 import '../../state/risk_notice_store.dart';
@@ -317,7 +318,10 @@ class SilenceToggle extends StatelessWidget {
           child: InkWell(
             key: const ValueKey('risk-silence'),
             borderRadius: AppShape.radiusSm,
-            onTap: () => onChanged(!value),
+            onTap: () {
+              Feel.toggle(!value);
+              onChanged(!value);
+            },
             child: Padding(
               padding: const EdgeInsetsDirectional.only(end: 10),
               child: Row(
@@ -325,7 +329,7 @@ class SilenceToggle extends StatelessWidget {
                 children: [
                   Checkbox(
                     value: value,
-                    onChanged: (v) => onChanged(v ?? false),
+                    onChanged: feelCheck((v) => onChanged(v ?? false)),
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     visualDensity: VisualDensity.compact,
                   ),

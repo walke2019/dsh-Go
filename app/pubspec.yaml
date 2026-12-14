@@ -20,7 +20,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # dsh-go: only the version name is kept here. `+1` is a placeholder: the
 # versionCode is the build minute, stamped by tooling/build-apk.sh (see
 # docs/release.md「构建号」). Don't bump it by hand.
-version: 1.7.0+1
+version: 1.9.2+1
 
 environment:
   sdk: ^3.13.4
@@ -43,6 +43,7 @@ dependencies:
 
   flutter_riverpod: ^3.4.3
   shared_preferences: ^2.5.6
+  shared_preferences_platform_interface: ^2.4.2
   sqlite3: ^3.9.1
   flutter_secure_storage: ^11.2.0
   webview_flutter: ^4.14.1
@@ -102,7 +103,6 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  shared_preferences_platform_interface: ^2.4.2
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -153,6 +153,17 @@ flutter:
           weight: 500
         - asset: assets/fonts/JetBrainsMono-Bold.ttf
           weight: 700
+    # The Whale Island card's serif and italic: subsets made by
+    # tool/make_whale_island_fonts.py (lib/ui/whale_island/whale_island_poster.dart).
+    - family: WhaleIslandSerif
+      fonts:
+        - asset: assets/fonts/WhaleIslandSerif-Regular.ttf
+        - asset: assets/fonts/WhaleIslandSerif-SemiBold.ttf
+          weight: 600
+    - family: WhaleIslandItalic
+      fonts:
+        - asset: assets/fonts/WhaleIslandItalic.ttf
+          style: italic
 
   assets:
     - assets/licenses/streaming-asr-model-APACHE-2.0.txt
@@ -187,6 +198,8 @@ flutter:
     # The star prompt's whale girl (lib/ui/star/star_prompt_dialog.dart), 576px WebP.
     - assets/star/
     - assets/islands/
+    # The official connectors' marks (lib/ui/plugins/official_connectors.dart), from DSH's own catalog.
+    - assets/connectors/
     # 声音与触感 (lib/feel/feel.dart), made by tool/make_feel_sounds.py.
     - assets/sounds/
     # 伙伴小屋's page (lib/ui/companion). Its Live2D runtime and models are a
@@ -195,12 +208,15 @@ flutter:
     # 鲸屿 3D 盒庭 offline scene bundle (lib/whale_island/whale_island_server.dart).
     - assets/whale_island/
     - assets/whale_island/covers/
+    # The card's fallback cut-outs when the live shot is missing (whale_island_poster.dart).
+    - assets/whale_island/cutouts/
     - assets/skills/dsh-go-ui/
     - assets/skills/dsh-go-plugin/
     - assets/skills/dsh-go-guide/
     - assets/skills/dsh-go-support/
     - assets/skills/companion-adapt/
     - assets/skills/pet-theme/
+    - assets/skills/dsh-go-visual/
 
 
   # To add assets to your application, add an assets section, like this:

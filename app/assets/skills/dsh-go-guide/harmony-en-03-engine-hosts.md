@@ -28,7 +28,7 @@ You can add DSH to this phone anytime: tap **Install runtime** on the engine pag
 ## Linux environment
 
 <!-- nav: commonSettings,linuxTitle -->
-`Settings › Linux environment`
+`Settings › Linux environment` · [Open](dshgo://open/linux)
 
 Runs command-line tools such as gh and Python on this phone. This row exists only on HarmonyOS, in the Capabilities group of the settings home; it can be turned on only while the local engine runs.
 
@@ -51,6 +51,17 @@ Commands in Linux see the chat's workspace at the same paths; when the chat's pe
 Gitee, Huawei Cloud and other mirrors in China always connect directly. The proxy is saved only on this phone, and a change applies to the commands that follow.
 
 Resetting or uninstalling the runtime doesn't delete what is installed in Linux; **Reinstall Linux** or uninstalling the app does. If it won't turn on, see [FAQ](11-faq.md).
+
+## Resume after restart and account notices
+
+If a host restarted while chats were running, an **After the restart** banner appears at the top once reconnected: tap **Resume all** or **Details** to pick which interrupted chats to continue (unselected ones are left stopped). Important DeepSeek account or host notices also appear in a notice card at the top of the shell.
+
+## Workspace index recovery
+
+<!-- nav: commonSettings,hubSettingsEngine,workspaceRecoveryEnable -->
+`Settings › Local engine › Use a recovery workspace index`
+
+If the local workspace index becomes damaged, switch to an isolated recovery index to rescue chats: enabling it restarts the local engine and rebuilds the list from existing folders without deleting the original index, chats, plugins or credentials (old custom names, order and archive state are not carried over, and empty folders may not appear). Tap **Use the original index again** anytime to switch back.
 
 ## Reset the runtime
 
@@ -123,7 +134,14 @@ This version goes through the relay, end-to-end encrypted the whole way, not ove
 
 **Compact history** is off by default. Supporting DSH Remote Hosts summarize historical tool arguments and output to reduce history transfer; message text, live replies, approvals and original Host records stay unchanged. Switch to another host (or this phone) and back, or restart the app, to apply. The current client and its automatic reconnects retain their original mode to avoid mixing cached history. After turning it off, select the host again and reopen the chat to load full history. Older Hosts continue sending full history; SSH is unaffected.
 
-DSH Remote connects to one host at a time; switching disconnects the previous one. Over DSH Remote: you can send images only, DSH Web doesn't open in the app, plugins can only be turned on or off, and DS Bot and chat log export aren't available. Conversation backups use a separate session-transfer capability, not chat log export.
+DSH Remote connects to one host at a time; switching disconnects the previous one. Over DSH Remote: older plugins accept images only while newer ones support chunked file uploads (see [Chat](01-chat.md)), DSH Web doesn't open in the app, plugins can only be turned on or off, and DS Bot and chat log export aren't available. Conversation backups use a separate session-transfer capability, not chat log export.
+
+### Signed-in devices
+
+<!-- nav: commonSettings,commonRemoteHost -->
+`Settings › Remote host` · [Open](dshgo://open/remote)
+
+On supported hosts, tap **Signed-in devices** to view phones, desktops, and browsers that have signed in to this host (including the current device, online status, and last sign-in time) and remotely **Sign out** any device you don't recognize.
 
 ## Conversation backups and restore
 

@@ -1,4 +1,4 @@
-// 插件详情 › 网页版界面 (docs/design/plugin-ui-v3.md §3.5): where a plugin's web
+// 插件详情 › 网页版界面 (docs/design/plugin-seams.md): where a plugin's web
 // part lives that the app has no seat for, in plain words, each a way to DSH
 // Web. Nothing is dropped silently: an installed plugin with a browser half
 // always has at least one way to be seen.
@@ -70,7 +70,7 @@ enum WebPlace {
   DshWebTarget target({String? sessionId, List<String> pluginNames = const []}) => switch (this) {
     besideComposer || header || messages || rightbar || files => DshWebTarget(sessionId: sessionId),
     sidebar => const DshWebTarget(sidebar: true),
-    settings => const DshWebTarget(settings: DshWebSettings.plugins),
+    settings => const DshWebTarget(settings: DshWebSettings.general),
     plugins => DshWebTarget(pluginItem: pluginNames),
     newChat => const DshWebTarget(newSession: true),
     overlay || elsewhere || unknown => const DshWebTarget(),

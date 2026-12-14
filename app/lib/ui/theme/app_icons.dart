@@ -30,6 +30,9 @@ abstract final class AppIcons {
   /// 可切换的选择器:主机、工作区、余额。
   static const dropdown = DshGlyphs.caretUpDown;
   static const openExternal = DshGlyphs.arrowSquareOut;
+
+  /// 图表、函数图、表格放到全屏看。
+  static const fullscreen = DshGlyphs.scan;
   static const openLink = DshGlyphs.arrowUpRight;
   static const openWith = DshGlyphs.dotsNine;
   static const allFeatures = DshGlyphs.dotsNine;
@@ -348,6 +351,8 @@ abstract final class AppIcons {
   static const subagents = DshGlyphs.treeStructure;
   static const workflow = DshGlyphs.flowArrow;
   static const todo = DshGlyphs.listChecks;
+  /// DSH 0.3 时间线: the agent's task tree for a long task (dock bar, sheet).
+  static const timeline = DshGlyphs.treeStructure;
   static const goal = DshGlyphs.flag;
 
   /// 创意工坊: the place itself, and reporting an item there (ui/workshop).
@@ -434,6 +439,12 @@ abstract final class AppIcons {
 
   /// 设置 › 宠物.
   static const pet = DshGlyphs.smiley;
+
+  /// 精简模式's 伙伴小屋 (the mode keeps [pet]).
+  static const companionRoom = DshGlyphs.heart;
+
+  /// 精简模式: what is put away, swept aside.
+  static const slimMode = DshGlyphs.broom;
 
   /// 模式 › 酒馆 (role play).
   static const tavern = DshGlyphs.bookOpen;

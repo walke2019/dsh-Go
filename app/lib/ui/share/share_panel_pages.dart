@@ -1,6 +1,6 @@
 // The share panel's pages: the first one (what to share, then where it goes),
 // 「链接」 and 「文件」. 「图片」 is share_image_page.dart; 「选中消息」 the message
-// picker. docs/design/share-redesign.md §4.
+// picker.
 //
 //   分享
 //   (( 这条回复 )  选中消息   整段对话 )
@@ -15,7 +15,7 @@ import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../share_code/conversation_share.dart' show DecodedConversation, maxConversationFileBytes;
+import '../../share_code/conversation_share.dart' show DecodedConversation;
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
@@ -512,7 +512,7 @@ class _ShareLinkPageState extends State<ShareLinkPage> {
       );
     }
     final String? error =
-        model.error ?? (tooLarge ? l10n.viewShareTooLarge(maxConversationFileBytes ~/ (1024 * 1024)) : null);
+        model.error ?? (tooLarge ? l10n.viewShareTooLarge(built!.sizeLimit ~/ (1024 * 1024)) : null);
     return SharePageLayout(
       title: l10n.viewShareLink,
       top: top,
@@ -612,7 +612,7 @@ class _ShareFilePageState extends State<ShareFilePage> {
     final progress = model.progress;
     final String? error =
         model.error ??
-        (model.fileTooLarge ? l10n.viewShareTooLarge(maxConversationFileBytes ~/ (1024 * 1024)) : null);
+        (model.fileTooLarge ? l10n.viewShareTooLarge(built!.sizeLimit ~/ (1024 * 1024)) : null);
     return SharePageLayout(
       title: l10n.viewShareAsFile,
       top: top,

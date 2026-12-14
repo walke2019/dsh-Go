@@ -1,5 +1,5 @@
 // Counting downloads and update checks without keeping anyone's IP
-// (docs/design/share-links.md §15). Everything goes to Workers Analytics
+// (docs/design/sharing.md). Everything goes to Workers Analytics
 // Engine; it is read only through scripts/stats.sh with an API token, never
 // through a public endpoint.
 //
@@ -19,6 +19,7 @@
 // any failure just means a point isn't written. Without a dataset bound
 // (Analytics Engine not enabled) nothing is counted and no salt is made.
 
+import { failureCategory } from './api';
 import type { Env } from './env';
 import { clientKey } from './limits';
 import { countryOf } from './routes';
@@ -148,13 +149,18 @@ async function todaysKey(env: Env, now: number): Promise<CryptoKey | null> {
 }
 
 async function readDailyKey(namespace: DurableObjectNamespace, day: string): Promise<CryptoKey | null> {
+  let stage = 'fetch';
   try {
     const stub = namespace.get(namespace.idFromName('salt'));
     const res = await stub.fetch('https://stats-salt/');
+    stage = 'decode';
     const got = (await res.json()) as Salt;
     if (got.day !== day || typeof got.salt !== 'string' || got.salt.length < 32) return null;
+    stage = 'import';
     return await crypto.subtle.importKey('raw', encoder.encode(got.salt), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  } catch {
+  } catch (cause) {
+    // Never include the salt, response body or exception text in diagnostics.
+    console.error('stats salt read failed', { stage, category: failureCategory(cause) });
     return null;
   }
 }

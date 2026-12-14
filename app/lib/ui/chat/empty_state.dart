@@ -4,8 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../pets/pet_signals.dart' show petTakesWhaleProvider;
+import '../../state/slim_mode_state.dart' show SlimFeature;
 import '../common/expand_reveal.dart';
 import '../common/fade_in.dart';
 import '../common/pressable.dart';
@@ -68,8 +70,9 @@ const defaultSuggestions = <ChatSuggestion>[
 ];
 
 /// Tips about using DSH Go, one at a time under the suggestions. Each names
-/// a gesture or entry the app really has (see the handlers it describes).
-List<String> defaultTips() => [
+/// a gesture or entry the app really has (see the handlers it describes):
+/// none about what 精简模式 put away ([hidden]).
+List<String> defaultTips({Set<SlimFeature> hidden = const {}}) => [
   appL10n.viewTipSteer,
   appL10n.viewTipMidRun,
   appL10n.viewTipSlash,
@@ -88,8 +91,7 @@ List<String> defaultTips() => [
   appL10n.viewTipSwitchHost,
   appL10n.viewTipPasteImage,
   appL10n.viewTipLauncher,
-  appL10n.viewTipPetBubble,
-  appL10n.viewTipPetPlay,
+  if (!hidden.contains(SlimFeature.pets)) ...[appL10n.viewTipPetBubble, appL10n.viewTipPetPlay],
   appL10n.viewTipActivityStrip,
   appL10n.viewTipImageZoom,
   appL10n.viewTipQueuedRecall,
@@ -98,7 +100,7 @@ List<String> defaultTips() => [
   appL10n.viewTipShareSelect,
   appL10n.viewTipChartDrag,
   appL10n.viewTipCopyPath,
-  appL10n.viewTipCompanion,
+  if (!hidden.contains(SlimFeature.companion)) appL10n.viewTipCompanion,
   appL10n.viewTipAnswerInline,
   appL10n.viewTipWallpaper,
 ];
@@ -535,7 +537,10 @@ class _CollapsibleSuggestionsState extends State<_CollapsibleSuggestions> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = DshColors.of(context).textTertiary;
-    void toggle() => setState(() => _open = !_open);
+    void toggle() {
+      Feel.tick();
+      setState(() => _open = !_open);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

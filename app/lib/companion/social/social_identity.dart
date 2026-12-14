@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -50,10 +52,11 @@ String fishIdForKey(List<int> signingPublicKey) =>
     sha256.convert([...utf8.encode('dsh.fish.id.v1\n'), ...signingPublicKey]).toString().substring(0, 20);
 
 class SocialIdentity {
-  SocialIdentity._(this._signingPair, this._exchangePair, SimplePublicKey signingPublicKey)
+  SocialIdentity._(this._store, this._signingPair, this._exchangePair, SimplePublicKey signingPublicKey)
     : signingKey = encodeSocialBase64(signingPublicKey.bytes),
       fishId = fishIdForKey(signingPublicKey.bytes);
 
+  final SecretStore _store;
   final SimpleKeyPair _signingPair;
   final X25519KeyPair _exchangePair;
   final String signingKey;
@@ -61,10 +64,39 @@ class SocialIdentity {
   String get publicKey => _exchangePair.publicKeyBase64Url;
 
   static final _loading = Expando<Future<SocialIdentity>>();
+  static final _publicationWrites = Expando<Future<void>>();
+  static final _recovering = Expando<Future<void>>();
 
   // A second startup/reader must wait until both keys are durably written.
-  static Future<SocialIdentity> load(SecretStore store) =>
-      _loading[store] ??= _load(store).whenComplete(() => _loading[store] = null);
+  static Future<SocialIdentity> load(SecretStore store) {
+    final recovering = _recovering[store];
+    if (recovering != null) return recovering.then((_) => load(store));
+    return _loading[store] ??= _load(store).whenComplete(() => _loading[store] = null);
+  }
+
+  /// Retire cached holders before clearing, then reopen the durable slot.
+  static Future<void> recoverStorage(
+    SecretStore store,
+    Future<void> Function() clear,
+    void Function() release,
+  ) async {
+    final gate = Completer<void>();
+    _recovering[store] = gate.future;
+    release();
+    try {
+      try {
+        await _loading[store];
+      } catch (_) {
+        // An unreadable old slot is why the person may be recovering it.
+      }
+      await _publicationWrites[store];
+      await clear();
+    } finally {
+      release();
+      _recovering[store] = null;
+      gate.complete();
+    }
+  }
 
   static Future<SocialIdentity> _load(SecretStore store) async {
     final saved = await store.read(socialIdentityKey);
@@ -93,7 +125,29 @@ class SocialIdentity {
       signing = await Ed25519().newKeyPairFromSeed(decodeSocialBase64(keys['ed25519'] as String, 32));
       exchange = X25519KeyPair.fromPrivateKey(decodeSocialBase64(keys['x25519'] as String, 32));
     }
-    return SocialIdentity._(signing, exchange, await signing.extractPublicKey());
+    return SocialIdentity._(store, signing, exchange, await signing.extractPublicKey());
+  }
+
+  /// Import an older database's clock before it can be lost independently.
+  Future<void> preservePublicationTime(int? publishedAtMs) async {
+    if (publishedAtMs != null) await _publicationTime(publishedAtMs, advance: false);
+  }
+
+  /// Reserve durably before signing; a failed publication may leave a gap.
+  Future<int> nextPublicationTime(int nowMs, {int? after}) => _publicationTime(nowMs, after: after, advance: true);
+
+  Future<int> _publicationTime(int minimum, {int? after, required bool advance}) {
+    // Sequential loads can produce separate identities backed by the same store.
+    final next = (_publicationWrites[_store] ?? Future<void>.value()).then((_) async {
+      final key = 'companion.social.publication.v1.$fishId';
+      final previous = int.tryParse(await _store.read(key) ?? '');
+      final floor = max(previous ?? -1, after ?? -1);
+      final stamp = max(minimum, advance ? floor + 1 : floor);
+      if (stamp != previous) await _store.write(key, stamp.toString());
+      return stamp;
+    });
+    _publicationWrites[_store] = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
   }
 
   Future<String> sign(List<int> bytes) async =>

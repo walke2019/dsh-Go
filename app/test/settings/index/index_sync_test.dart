@@ -89,6 +89,7 @@ const _sections = {
   'wallpaper',
   'permission-current',
   'permission-default',
+  'slim-mode',
   'ui-mode',
   'quick-panel',
   'table-tint',
@@ -257,7 +258,7 @@ void main() {
       SettingsPageId.pets,
       () => _app(tester, const PetSettingsPage(), _running()),
       // Once 「App 外显示」 is on.
-      absent: {'pet-display-when', 'pet-overlay-shows', 'pet-overlay-framing'},
+      absent: {'pet-display-when', 'pet-overlay-fade', 'pet-overlay-shows', 'pet-overlay-framing'},
     );
   });
 

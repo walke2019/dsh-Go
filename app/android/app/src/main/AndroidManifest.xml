@@ -170,7 +170,7 @@
 
         <!-- 分享码: dshgo:// links and .dshgo files, handed to MainActivity's own task
              (links/LinkTrampolineActivity.kt → links/LinksPlugin.kt). https App Links need an
-             assetlinks.json on the landing domain first (docs/design/share-codes.md §6). -->
+             assetlinks.json on the landing domain first (docs/design/sharing.md). -->
         <activity
             android:name=".links.LinkTrampolineActivity"
             android:exported="true"
@@ -394,6 +394,7 @@
         </receiver>
 
         <receiver android:name=".notify.NotifyActionReceiver" android:exported="false" />
+        <receiver android:name=".notify.TimerAlarm$Receiver" android:exported="false" />
         <!-- Only this private native process opens Android SQLite for the existing
              companion database. The Flutter process keeps its bundled SQLite. -->
         <receiver android:name=".companion.CompanionReminderReceiver"

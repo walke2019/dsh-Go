@@ -16,8 +16,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../agents/header_agents.dart' show HeaderBack;
+import '../common/edge_fade.dart';
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
+import '../../diagnostics/app_error_log.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
@@ -49,9 +51,10 @@ import '../../state/draft_store.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/engine_control.dart';
 import '../../state/engine_settings_state.dart' show engineSettingsProvider;
+import '../../state/exec_host_state.dart' show execHostStateProvider;
 import '../../state/features_state.dart' show agentPresetsProvider, jobsProvider, permissionStateProvider;
 import '../../state/fork_prompt_receipt.dart';
-import '../../state/hosts_state.dart' show HostKind, HostRef, activeHostProvider, hostLabel;
+import '../../state/hosts_state.dart' show HostKind, HostRef, activeHostProvider, hostLabel, hostsProvider;
 import '../../state/media_generation.dart';
 import '../../state/mention_state.dart';
 import '../../state/models_state.dart';
@@ -63,6 +66,7 @@ import '../../state/safe_mode_state.dart';
 import '../../state/session_modes.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
+import '../../state/slim_mode_state.dart';
 import '../../state/usage_state.dart';
 import '../../state/voice_state.dart';
 import '../../state/voice_model_state.dart';
@@ -91,6 +95,7 @@ import '../plugins/seats/plugin_overlay_layer.dart';
 import '../remote/host_status.dart';
 import '../safe_mode/engine_failure_card.dart';
 import '../safe_mode/safe_mode_banner.dart';
+import '../session/exec_host_sheet.dart' show execHostLabel;
 import '../session/session_detail_page.dart';
 import '../settings/media_settings_page.dart' show MediaSettingsPage, showMediaInstallSheet, showMediaUnavailableSheet;
 import '../settings/settings_widgets.dart' show SettingsTile;
@@ -108,6 +113,7 @@ import 'composer.dart';
 import 'composer_toast.dart';
 import 'dock/chat_dock.dart';
 import 'dock/dock_stack.dart';
+import 'dock/timeline_bar.dart';
 import 'empty_state.dart';
 import 'new_chat_options.dart';
 import 'media/generate_mode.dart';
@@ -282,6 +288,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   final _slashDraft = ValueNotifier<TextEditingValue?>(null);
   double? _keyboardInset;
   final _composerGroup = Object();
+  bool _fullscreenDraft = false;
+
+  void _setDraftEditor(bool open) {
+    if (open && _voice.active) return;
+    setState(() {
+      _sendToolbar = null;
+      _fullscreenDraft = open;
+    });
+    if (open) _focus.requestFocus();
+  }
 
   void _updateSlashDraft() {
     final value = _input.value;
@@ -441,11 +457,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// Attachments first: setting the text saves both.
   void _showDraft(ChatDraft? draft) {
     _drafts = draft?.attachments ?? const [];
-    final text = draft?.text ?? '';
-    _input.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
+    _input.restoreDraft(draft?.text ?? '');
   }
 
   void _reportVoice() => _voiceFlag.set(_voice.active);
@@ -454,6 +466,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final key = sessionId ?? 'new';
     if (key == _draftKey) return;
     _dropPreparedPhoneSkill();
+    _fullscreenDraft = false;
     _draftScope = Object();
     _creating = null;
     _syncWait = null;
@@ -472,7 +485,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   /// 没有会话时的错误(建会话失败),会话内的错误走 ChatState.error。
-  String? _localError;
+  ChatError? _localError;
 
   @override
   void initState() {
@@ -483,6 +496,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _voice = VoiceInputController(
       input: _input,
       bridge: ref.read(voiceBridgeProvider),
+      allowRemote: ref.read(voiceSettingsProvider.notifier).allowsRemote,
       mode: () async {
         final mode = await ref.read(voiceSettingsProvider.notifier).ready();
         return mounted && ref.read(harmonyLocalVoiceProvider) ? voiceModeOnHarmonyLocal(mode) : mode;
@@ -523,6 +537,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         unawaited(_voice.refreshAfterModelChange());
       }
     });
+    // Opting into a Remote recognizer can make the microphone available.
+    ref.listenManual(voiceSettingsProvider, (_, _) {
+      if (mounted && ref.read(activeConnectionProvider).value?.kind == HostKind.relay) {
+        unawaited(_voice.refreshAfterModelChange());
+      }
+    });
     _voiceFlag = ref.read(voiceInputActiveProvider.notifier);
     _voice.addListener(_reportVoice);
     _draftKey = ref.read(currentSessionProvider) ?? 'new';
@@ -540,13 +560,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     ref.listenManual(activeConnectionProvider.select((c) => c.value?.client), (_, _) {
       _dropPreparedPhoneSkill();
       _draftScope = Object();
-      if (_creating != null || _syncWait != null || _sendToolbar != null) {
+      // A create failure (and its Host's raw error) belongs to the old client.
+      if (_creating != null || _syncWait != null || _sendToolbar != null || _fullscreenDraft || _localError != null) {
         setState(() {
+          _fullscreenDraft = false;
           _creating = null;
           _syncWait = null;
           _sendToolbar = null;
+          _localError = null;
         });
       }
+    });
+    // A create, and its failure, belong to their host, and another host may
+    // keep the client (an unknown SSH host falls back to this one).
+    ref.listenManual(activeHostProvider, (previous, next) {
+      if (previous == next || (_creating == null && _localError == null)) return;
+      setState(() {
+        _creating = null;
+        _localError = null;
+      });
     });
     // Saved drafts arrive a moment after launch.
     ref.listenManual(draftStoreProvider.select((s) => s.loaded), (_, loaded) {
@@ -692,6 +724,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (_creating != null) return null;
     final host = ref.read(activeHostProvider);
     final pendingFolder = ref.read(pendingSessionFolderProvider);
+    // What the chips show is what the session gets: a pick the Host no
+    // longer offers falls back to the default, a Host default not offered
+    // (hidden, or gone with its plugin) to the offered one. It goes with the
+    // create itself: a Host default that is gone would fail that first.
+    final presets = ref.read(agentPresetsProvider).value;
+    final picked = ref.read(pendingNewChatModesProvider).preset;
+    final preset = newChatPresetToApply(presets, picked);
     final attempt = Object();
     bool ownsCreation() => identical(_creating, attempt) && isCurrent();
     setState(() {
@@ -701,10 +740,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     try {
       final String sessionId;
       try {
-        sessionId = await ref.read(sessionsProvider.notifier).create();
+        sessionId = await ref
+            .read(sessionsProvider.notifier)
+            .create(
+              agentPreset: preset,
+              onPresetFallback: (missing, used) {
+                if (!ownsCreation()) return;
+                final name = presets?.where((p) => p.id == used).firstOrNull?.name ?? used;
+                _toast(
+                  missing == null
+                      ? appL10n.chatPresetFallbackNoDefault(name)
+                      : appL10n.chatPresetFallback(missing, name),
+                );
+              },
+            );
       } catch (e) {
         if (ownsCreation()) {
-          setState(() => _localError = chatErrorText(e, action: appL10n.chatCreateFailed));
+          // Like a failed send: the kind and Host code only, never its message.
+          appErrorLog.record(
+            AppErrorSource.session,
+            'chat_create_failure host=${host.kind.name} category=${chatFailureCategory(e)}${chatFailureCode(e)}',
+            StackTrace.empty,
+          );
+          setState(() => _localError = chatError(e, action: appL10n.chatCreateFailed));
         }
         return null;
       }
@@ -722,13 +780,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             );
         if (!ownsCreation() || ref.read(pendingSessionFolderProvider) != pendingFolder) return null;
       }
-      final pendingModes = ref.read(pendingNewChatModesProvider);
-      // What the chips show is what the session gets: a pick the Host no
-      // longer offers falls back to the default, a hidden Host default to
-      // the offered one.
+      // Picked again while the session was being made: switched to after,
+      // as any pick was before it went with the create.
+      final repicked = ref.read(pendingNewChatModesProvider).preset;
+      final latest = ref.read(agentPresetsProvider).value;
       final setup = OwedSetup(
-        preset: newChatPresetToApply(ref.read(agentPresetsProvider).value, pendingModes.preset),
-        permission: newChatPermissionToApply(ref.read(permissionStateProvider(null)).value, pendingModes.permission),
+        preset: repicked == picked
+            ? null
+            : newChatPresetToApply(latest, repicked) ?? defaultPreset(newChatPresets(latest))?.id,
+        permission: newChatPermissionToApply(
+          ref.read(permissionStateProvider(null)).value,
+          ref.read(pendingNewChatModesProvider).permission,
+        ),
         model: ref.read(pendingModelProvider),
       );
       _draftKey = sessionId;
@@ -741,11 +804,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       ref.read(generateModeProvider.notifier).move('new', sessionId);
       if (!ownsCreation() || _draftKey != sessionId) return null;
       _draftStore.clear('new');
-      if (!setup.isEmpty) {
+      if (preset != null || !setup.isEmpty) {
         if (!ownsCreation()) return null;
-        // The picks move to the session: owed until the Host confirms each.
+        // The picks move to the session: the preset came with it, the rest
+        // owed until the Host confirms each.
         ref.read(pendingNewChatModesProvider.notifier).clear();
         ref.read(pendingModelProvider.notifier).select(null);
+      }
+      if (!setup.isEmpty) {
         ref.read(owedSetupsProvider.notifier).put(host, sessionId, setup);
         if (!ownsCreation()) return null;
         if (!await _applyOwedSetup(host, sessionId, setup, ownsCreation)) return null;
@@ -1003,13 +1069,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     await versions.bindChildPrompt(host, sessionId, seq);
   }
 
-  /// Send the original prompt in the new version. A failed send keeps its draft.
-  Future<void> _resend(String sessionId, String text, List<DraftAttachment> images) async {
-    final client = ref.read(activeConnectionProvider).value?.client;
-    if (client == null) return;
-    final chat = ref.read(chatProvider(sessionId).notifier);
-    final ok = await _sendVersionPrompt(chat, sessionId, text, client, attachments: images);
-    if (ok || !_sameHost(client)) return;
+  /// Send the original prompt in the new version. A failed send keeps its
+  /// draft; [send] false only puts it there.
+  Future<void> _resend(String sessionId, String text, List<DraftAttachment> images, {bool send = true}) async {
+    if (send) {
+      final client = ref.read(activeConnectionProvider).value?.client;
+      if (client == null) return;
+      final chat = ref.read(chatProvider(sessionId).notifier);
+      final ok = await _sendVersionPrompt(chat, sessionId, text, client, attachments: images);
+      if (ok || !_sameHost(client)) return;
+    }
     final (:quote, :body) = splitQuote(text);
     _giveBack(sessionId, quote == null ? text : body, images, quote: quote);
   }
@@ -1078,6 +1147,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         _compose(merged.text, quoteChip: false, focus: !request.voice);
         _saveDraft();
         if (request.voice) {
+          _fullscreenDraft = false;
           _focus.unfocus();
           unawaited(_voice.start());
         }
@@ -1878,6 +1948,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 singleQuestion: s.singleQuestion != null,
                 model: s.model,
                 error: s.error,
+                errorDetail: s.errorDetail,
                 syncError: s.syncError,
                 defaultModelSaveFailed: s.defaultModelSaveFailed,
                 notice: s.notice,
@@ -2045,10 +2116,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final liveJobs = sessionId == null
         ? 0
         : ref.watch(jobsProvider(sessionId).select((jobs) => jobs.value?.where((job) => job.live).length ?? 0));
+    // Commands running on another computer: that computer and its folder
+    // take the folder's place, since the folder is the one over there. Only
+    // the phone's engine runs on the phone's saved computers, so the header
+    // asks only then; elsewhere the side panel row shows it.
+    final canRunElsewhere = local && ref.watch(hostsProvider.select((hosts) => hosts.ssh.isNotEmpty));
+    final execHost = sessionId == null || !canRunElsewhere ? null : ref.watch(execHostStateProvider(sessionId)).value;
     final headerDetails = [
       if (!local) hostLabel(host.kind, ref.watch(hostNameProvider(host))),
       if (liveJobs > 0) l10n.chatHeaderJobs(liveJobs),
-      if (narrow && !isChild)
+      if (execHost != null && execHost.selection != null)
+        execHostLabel(l10n, execHost, phone: local)
+      else if (narrow && !isChild)
         ?folderLabel(
           ref.watch(
             sessionsProvider.select(
@@ -2085,8 +2164,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         (chat?.singleQuestion ?? false) && approval == null && _drafts.isEmpty && quote == null && generate == null;
     final modelDefaultWarning = sessionId != null && chat?.error == null && (chat?.defaultModelSaveFailed ?? false);
     final error = sessionId == null
-        ? _localError
+        ? _localError?.text
         : chat?.error ?? (modelDefaultWarning ? l10n.engineModelDefaultSaveFailed : null);
+    final errorDetail = sessionId == null ? _localError?.detail : chat?.errorDetail;
     // An error wins the slot; a notice shows when there is none.
     final notice = error == null && sessionId != null ? chat?.notice : null;
     // A phone on its side with the keyboard up keeps a strip of chat: the
@@ -2151,6 +2231,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       suggestions: ref.watch(settingsProvider.select((s) => s.chatSuggestions))
                                           ? defaultSuggestions
                                           : const [],
+                                      tips: defaultTips(hidden: ref.watch(slimModeProvider.select((s) => s.hidden))),
                                       connecting: connAsync.isLoading,
                                       starting: starting,
                                       tidying: tidying,
@@ -2267,6 +2348,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                     height: blurHeight,
                                     maxSigma: 8,
                                     intensity: t,
+                                    occludedEdge: t >= 0.999 ? _ChatLayout.bottomBlurOverlap - 1.0 : 0.0,
                                   ),
                                 );
                               },
@@ -2285,12 +2367,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     id: _Slot.veil,
                     child: sessionId == null || idleBlank
                         ? const SizedBox.shrink()
-                        : ValueListenableBuilder<double>(
-                            valueListenable: _bottomScrolled,
-                            builder: (context, t, _) {
-                              final feather = lerpDouble(_ChatLayout.bottomRestFeather, _ChatLayout.bottomFeather, t)!;
-                              return BackdropVeil(solidHeight: _veilHeight, feather: feather);
-                            },
+                        : BackdropVeil(
+                            solidHeight: _veilHeight,
+                            featherListenable: BackdropVeil.lerpFeather(
+                              _bottomScrolled,
+                              _ChatLayout.bottomRestFeather,
+                              _ChatLayout.bottomFeather,
+                            ),
                           ),
                   ),
                   LayoutId(
@@ -2341,7 +2424,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           listenable: Listenable.merge([_slashDraft, _mentions]),
                           builder: (context, _) {
                             // The `@` word at the caret wins over a "/" line.
-                            final live = connected && !readOnly;
+                            final editing = _fullscreenDraft && !readOnly;
+                            final live = connected && !readOnly && !editing;
                             final mention = live && _mentions.isOpen;
                             final content = live && !mention ? _slashContent(commands) : null;
                             // The pet steps aside while a panel is up.
@@ -2352,10 +2436,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 (chat?.running ?? false) &&
                                 AppMotion.dynamicToolbar(context);
                             return PopScope<Object?>(
-                              canPop: content == null && !sendToolbarOpen,
+                              canPop: !editing && content == null && !sendToolbarOpen,
                               onPopInvokedWithResult: (didPop, _) {
                                 if (!didPop) {
-                                  if (sendToolbarOpen) {
+                                  if (editing) {
+                                    _setDraftEditor(false);
+                                  } else if (sendToolbarOpen) {
                                     _dismissSendToolbar();
                                   } else {
                                     _dismissSlashPalette();
@@ -2453,6 +2539,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                             padding: const EdgeInsets.only(bottom: 8),
                                             child: ErrorBanner(
                                               message: error!,
+                                              details: errorDetail,
                                               onDismiss: () {
                                                 if (sessionId == null) {
                                                   setState(() => _localError = null);
@@ -2540,6 +2627,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                     child: DockStack(
                                       cards: [
                                         if (sessionId != null) ...[
+                                          TimelineDockSlot(sessionId: sessionId),
                                           TodoDockSlot(sessionId: sessionId),
                                           GoalDockSlot(sessionId: sessionId),
                                           ActivityStripSlot(
@@ -2634,6 +2722,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       onDismiss: _dismissSendToolbar,
                                       panel: _SendModeToolbar(onPick: _pickSendToolbarMode),
                                       bar: Composer(
+                                        // Same-host reconnects must not detach an active hold or its editor.
+                                        key: ValueKey((host, sessionId)),
+                                        fullscreen: _fullscreenDraft,
+                                        onFullscreenChanged: _setDraftEditor,
                                         hardwareEnterSends: ref.watch(
                                           settingsProvider.select((s) => s.hardwareEnterSends),
                                         ),
@@ -2679,7 +2771,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                         onContentInserted: connected ? _pasteContent : null,
                                         onStop: _stop,
                                         hasAttachments: _drafts.isNotEmpty,
-                                        leading: AttachButton(onPressed: connected ? _attach : null),
+                                        leading: TextFieldTapRegion(
+                                          groupId: _composerGroup,
+                                          child: AttachButton(
+                                            onPressed: connected ? _attach : null,
+                                            onExpand: _creating == null && _syncWait == null
+                                                ? () => _setDraftEditor(true)
+                                                : null,
+                                          ),
+                                        ),
                                         keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
                                         footer: _composerOpens(context) && !isChild
                                             ? ComposerModelPill(
@@ -3111,58 +3211,60 @@ class _SendModeToolbar extends StatelessWidget {
           padding: const EdgeInsets.all(5),
           child: Material(
             type: MaterialType.transparency,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 4,
-                children: [
-                  for (final (mode, icon, label, hint, iconColor, highlight) in items)
-                    Tooltip(
-                      message: hint,
-                      child: Semantics(
-                        button: true,
-                        label: label,
-                        hint: hint,
-                        excludeSemantics: true,
-                        onTap: () => onPick(mode),
-                        child: Pressable(
-                          child: InkWell(
-                            key: ValueKey('send-mode-${mode.name}'),
-                            customBorder: const StadiumBorder(),
-                            onTap: () => onPick(mode),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 36),
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              decoration: highlight
-                                  ? ShapeDecoration(
-                                      color: colors.primary.withValues(alpha: 0.1),
-                                      shape: const StadiumBorder(),
-                                    )
-                                  : null,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 6,
-                                children: [
-                                  Icon(icon, size: 16, color: iconColor),
-                                  Text(
-                                    label,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: theme.textTheme.labelMedium?.copyWith(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      color: colors.onSurface,
+            child: HorizontalEdgeFade(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    for (final (mode, icon, label, hint, iconColor, highlight) in items)
+                      Tooltip(
+                        message: hint,
+                        child: Semantics(
+                          button: true,
+                          label: label,
+                          hint: hint,
+                          excludeSemantics: true,
+                          onTap: () => onPick(mode),
+                          child: Pressable(
+                            child: InkWell(
+                              key: ValueKey('send-mode-${mode.name}'),
+                              customBorder: const StadiumBorder(),
+                              onTap: () => onPick(mode),
+                              child: Container(
+                                constraints: const BoxConstraints(minHeight: 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: highlight
+                                    ? ShapeDecoration(
+                                        color: colors.primary.withValues(alpha: 0.1),
+                                        shape: const StadiumBorder(),
+                                      )
+                                    : null,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 6,
+                                  children: [
+                                    Icon(icon, size: 16, color: iconColor),
+                                    Text(
+                                      label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

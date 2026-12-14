@@ -1,6 +1,8 @@
 // A stand-in for the porch's controller: plain state, every action applied
 // at once, plus a neighborhood that reads like a real one.
 
+import 'dart:async';
+
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 
@@ -28,6 +30,11 @@ class FakeSocialController extends CompanionSocialController {
     SocialPace? pace,
     bool? sharePulse,
     bool? hidden,
+    bool? receiveGuests,
+    int? hostDailyCap,
+    bool clearHostDailyCap = false,
+    bool? shareVisitMemories,
+    bool? hasRetryableVisits,
   }) => CompanionSocialState(
     ready: true,
     card: card ?? state.card,
@@ -41,6 +48,10 @@ class FakeSocialController extends CompanionSocialController {
     pace: pace ?? state.pace,
     sharePulse: sharePulse ?? state.sharePulse,
     hidden: hidden ?? state.hidden,
+    receiveGuests: receiveGuests ?? state.receiveGuests,
+    hostDailyCap: clearHostDailyCap ? null : hostDailyCap ?? state.hostDailyCap,
+    shareVisitMemories: shareVisitMemories ?? state.shareVisitMemories,
+    hasRetryableVisits: hasRetryableVisits ?? state.hasRetryableVisits,
   );
 
   @override
@@ -49,9 +60,20 @@ class FakeSocialController extends CompanionSocialController {
     state = _with(draft: sampleMyCard, drafting: false);
   }
 
+  /// Holds publishing until completed, as a sync ahead of it in the queue would.
+  Completer<void>? publishGate;
+  Object? publishFailure;
+  bool Function(SocialCard card)? publishRejects;
+
   @override
   Future<void> publishCard(SocialCard card) async {
     calls.add('publish');
+    await publishGate?.future;
+    if (publishRejects?.call(card) ?? false) throw const SocialException(SocialFailure.privateText);
+    if (publishFailure case final failure?) {
+      publishFailure = null;
+      throw failure;
+    }
     state = _with(card: card, clearDraft: true);
   }
 
@@ -85,6 +107,28 @@ class FakeSocialController extends CompanionSocialController {
   );
 
   @override
+  Future<void> setPinned(String fishId, {required bool pinned}) async {
+    calls.add('${pinned ? 'pin' : 'unpin'} $fishId');
+    final updated = [
+      for (final n in state.neighbors)
+        n.card.fishId == fishId
+            ? SocialNeighbor(
+                card: n.card,
+                pairedAt: n.pairedAt,
+                lastVisitAt: n.lastVisitAt,
+                visitsToday: n.visitsToday,
+                pinned: pinned,
+              )
+            : n,
+    ];
+    state = _with(neighbors: [...updated.where((n) => n.pinned), ...updated.where((n) => !n.pinned)]);
+  }
+
+  /// A friend paired through her code.
+  void arrive(SocialCard card) =>
+      state = _with(neighbors: [...state.neighbors, SocialNeighbor(card: card, pairedAt: DateTime(2026, 12, 9, 15))]);
+
+  @override
   Future<void> dismissPendingPair(String fishId) async {
     state = _with(pendingPairs: state.pendingPairs.where((p) => p.card.fishId != fishId).toList());
   }
@@ -97,6 +141,9 @@ class FakeSocialController extends CompanionSocialController {
       outing: SocialOuting(neighbor: neighbor, gift: gift, startedAt: DateTime(2026, 12, 9, 15)),
     );
   }
+
+  /// Her trip ended; the room hasn't told the owner yet.
+  void comeHome(VisitPostcard postcard) => state = _with(homecoming: postcard);
 
   @override
   void acknowledgeHomecoming() => state = _with(clearHomecoming: true);
@@ -119,6 +166,39 @@ class FakeSocialController extends CompanionSocialController {
 
   @override
   Future<void> setHidden(bool on) async => state = _with(hidden: on);
+
+  @override
+  Future<void> setReceiveGuests(bool on) async => state = _with(receiveGuests: on);
+
+  @override
+  Future<void> setHostDailyCap(int? cap) async => state = _with(hostDailyCap: cap, clearHostDailyCap: cap == null);
+
+  @override
+  Future<void> setShareVisitMemories(bool on) async => state = _with(shareVisitMemories: on);
+
+  @override
+  Future<void> retryVisit({String? visitId}) async {
+    calls.add('retry');
+    state = _with(hasRetryableVisits: false);
+  }
+
+  /// The trip so far: [lines] said, and whether her neighbor's line is next.
+  void converse(List<VisitLine> lines, {bool waiting = false}) {
+    final outing = state.outing!;
+    state = _with(
+      outing: SocialOuting(
+        neighbor: outing.neighbor,
+        gift: outing.gift,
+        startedAt: outing.startedAt,
+        visitId: 'visit',
+        transcript: lines,
+        waitingForReply: waiting,
+      ),
+    );
+  }
+
+  /// Her model didn't give a line; the trip waits for the owner's retry.
+  void stall() => state = _with(hasRetryableVisits: true);
 
   @override
   Future<void> removeNeighbor(String fishId, {bool block = false}) async => state = _with(

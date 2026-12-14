@@ -34,11 +34,20 @@ class FakeWorkspaceHost extends DshCarrier {
 
   final String home;
 
-  /// False imitates the DSH Remote allow-list (listing only).
+  /// The carrier can still block creation independently of the Host listing.
   final bool canCreate;
+  final Map<String, bool> createByPath = {};
 
   /// False imitates a Host that composes the native picker.
   final bool browse;
+
+  /// The Host's agent presets (`agentPresets/list`); null: no preset roster,
+  /// every create succeeds.
+  List<Map<String, Object?>>? presets;
+
+  /// What a create naming no preset gets — possibly one not in [presets],
+  /// as when the plugin that declared it did not load.
+  String? defaultPreset;
 
   final Set<String> folders = {'/'};
   final List<Map<String, Object?>> workspaces = [];
@@ -129,7 +138,27 @@ class FakeWorkspaceHost extends DshCarrier {
     switch (endpoint) {
       case 'session/list':
         return RpcOk({'items': sessions});
+      case 'agentPresets/list':
+        return RpcOk({
+          'presets': [
+            for (final p in presets ?? const <Map<String, Object?>>[]) {...p, 'isDefault': p['id'] == defaultPreset},
+          ],
+        });
       case 'session/create':
+        if (presets case final presets?) {
+          final preset = request['agentPreset'] ?? defaultPreset;
+          if (preset == null) {
+            return _fail('agent-preset/no-default', {
+              'available': [for (final p in presets) p['id']],
+            });
+          }
+          if (!presets.any((p) => p['id'] == preset)) {
+            return _fail('agent-preset/not-found', {
+              'agentPreset': preset,
+              'available': [for (final p in presets) p['id']],
+            });
+          }
+        }
         final id = 'session-new-${++_seq}';
         final workspaceId = request['workspaceId'];
         if (workspaceId != null) {
@@ -210,6 +239,7 @@ class FakeWorkspaceHost extends DshCarrier {
     return {
       'path': path,
       'home': home,
+      'canCreateDirectory': ?createByPath[path],
       'crumbs': crumbs,
       'entries': [
         for (final c in children)

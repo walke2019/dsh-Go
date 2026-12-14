@@ -10,7 +10,7 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -34,14 +34,6 @@ import '../theme/theme.dart';
 import '../web/web_view_guard.dart';
 import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import 'whale_island_poster.dart';
-
-bool get _inFlutterTest {
-  try {
-    return Platform.environment.containsKey('FLUTTER_TEST');
-  } on Object {
-    return false;
-  }
-}
 
 /// Computes authentic `daysTogether` (>= 1) from earliest known local milestone.
 int computeWhaleIslandDaysTogether(EasterEggState egg, DateTime now) {
@@ -75,7 +67,7 @@ enum WhaleIslandCameraPreset {
 
 /// Bridge handle used by [WhaleIslandStageSheet] to drive `window.__WHALE_API__`.
 class WhaleIslandStageController {
-  WhaleIslandStageController({this.onCommand, this.captureOverride});
+  WhaleIslandStageController({this.onCommand, this.captureOverride, this.pauseOverride});
 
   /// Test observer for outgoing JS commands (`applyConfig`, `setMood`, etc.).
   final void Function(String method, Object? arg)? onCommand;
@@ -83,10 +75,49 @@ class WhaleIslandStageController {
   /// Test hook returning a WebP/PNG data URL when `captureWebP` is invoked.
   final Future<String?> Function(int width, int height)? captureOverride;
 
+  /// Test hook awaiting pause/resume transitions (simulating async WebView guard + JS).
+  final Future<void> Function(bool paused)? pauseOverride;
+
   WebViewController? _web;
   bool _ready = false;
+  bool _paused = false;
+  Future<void> Function(bool paused, int op)? _pauseHook;
+  int _pauseOp = 0;
+  Future<void> _pauseQueue = Future<void>.value();
 
   bool get isReady => _ready;
+
+  Future<void> setPaused(bool paused) {
+    if (_paused == paused) return _pauseQueue;
+    _paused = paused;
+    onCommand?.call('setPaused', paused);
+    return _enqueuePause(paused);
+  }
+
+  /// Re-applies pause once the WebView or JS bridge becomes ready after an
+  /// earlier pause request arrived while `!_ready` or before hook attachment.
+  Future<void> _reapplyPaused() {
+    if (!_paused) return _pauseQueue;
+    return _enqueuePause(true);
+  }
+
+  Future<void> _enqueuePause(bool paused) {
+    final op = ++_pauseOp;
+    final future = _pauseQueue.then((_) async {
+      if (op != _pauseOp) return;
+      if (pauseOverride case final override?) {
+        await override(paused);
+        return;
+      }
+      if (_pauseHook case final hook?) {
+        await hook(paused, op);
+        return;
+      }
+      await _run('window.__WHALE_API__?.setPaused?.(${paused ? 'true' : 'false'})');
+    });
+    _pauseQueue = future.catchError((Object _) {});
+    return future;
+  }
 
   Future<void> applyConfig(Map<String, Object?> config) async {
     onCommand?.call('applyConfig', config);
@@ -114,20 +145,23 @@ class WhaleIslandStageController {
   }
 
   /// [from] renders the shot from a camera preset rather than wherever the user has
-  /// dragged the scene to, so saved posters and cached previews always show the room.
+  /// dragged the scene to, so cached previews always show the room. [cutout]
+  /// takes the card's shot instead: the whole diorama on a transparent ground.
   Future<String?> captureWebP({
     int width = 640,
     int height = 460,
     WhaleIslandCameraPreset from = WhaleIslandCameraPreset.overview,
+    bool cutout = false,
   }) async {
-    onCommand?.call('captureWebP', {'width': width, 'height': height, 'from': from.wireId});
+    final shot = cutout ? 'cutout' : from.wireId;
+    onCommand?.call('captureWebP', {'width': width, 'height': height, 'from': shot});
     if (captureOverride != null) return captureOverride!(width, height);
     final web = _web;
     if (web == null || !_ready) return null;
     try {
       final result = await web.runJavaScriptReturningResult(
         '(function(){ try { return window.__WHALE_API__?.captureWebP?.'
-        '($width, $height, ${jsonEncode(from.wireId)}) ?? ""; } catch (_) { return ""; } })()',
+        '($width, $height, ${jsonEncode(shot)}) ?? ""; } catch (_) { return ""; } })()',
       );
       if (result is String && result.isNotEmpty) return result;
       return result.toString();
@@ -173,8 +207,11 @@ class WhaleIslandStageEvents {
   final ValueChanged<String> onFailed;
 }
 
-typedef WhaleIslandStageBuilder =
-    Widget Function(BuildContext context, WhaleIslandStageController controller, WhaleIslandStageEvents events);
+typedef WhaleIslandStageBuilder = Widget Function(
+  BuildContext context,
+  WhaleIslandStageController controller,
+  WhaleIslandStageEvents events,
+);
 
 /// Test override so widget tests can mount a fake 3D stage without native WebView.
 final whaleIslandStageBuilderProvider = Provider<WhaleIslandStageBuilder?>((_) => null);
@@ -266,14 +303,24 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
 
   bool _autoVerifyInFlight = false;
   bool _capturingPoster = false;
+  int _sheetCovers = 0;
+  bool _appPaused = false;
+  bool _tickerEnabled = true;
+  bool _depsInitialized = false;
   int? _celebrationSerialNo;
   DateTime? _lastUnlockHapticAt;
   Timer? _captureTimer;
   WhaleIslandPreviewKey? _lastCapturedKey;
+  WhaleIslandPreviewKey? _pendingPreviewCaptureKey;
+
+  bool get _stageCovered => _sheetCovers > 0;
+  bool get _shouldPauseStage => _stageCovered || _appPaused || !_tickerEnabled;
 
   @override
   void initState() {
     super.initState();
+    final phase = WidgetsBinding.instance.lifecycleState;
+    _appPaused = phase != null && phase != AppLifecycleState.resumed;
     _pendingUnlockFx = widget.triggerUnlockCeremony;
     if (widget.triggerUnlockCeremony) {
       _celebrationSerialNo = ref.read(easterEggProvider).stargazer?.serialNo;
@@ -282,17 +329,55 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    final initial = !_depsInitialized;
+    _depsInitialized = true;
+    if (initial || _tickerEnabled != enabled) {
+      _tickerEnabled = enabled;
+      unawaited(_syncStagePause());
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _captureTimer?.cancel();
     _awaitingGitHubStarReturn = false;
     _pendingUnlockFx = false;
+    _pendingPreviewCaptureKey = null;
     unawaited(_controller.disposeScene());
     super.dispose();
   }
 
+  void _pushCover() {
+    _sheetCovers++;
+    unawaited(_syncStagePause());
+  }
+
+  void _popCover() {
+    if (_sheetCovers > 0) _sheetCovers--;
+    unawaited(_syncStagePause());
+  }
+
+  Future<void> _syncStagePause() async {
+    final pause = _shouldPauseStage;
+    await _controller.setPaused(pause);
+    if (!mounted || _shouldPauseStage || !_stageReady) return;
+    final key = _pendingPreviewCaptureKey;
+    if (key == null) return;
+    _pendingPreviewCaptureKey = null;
+    await _captureAndCachePreview(key);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextPaused = state != AppLifecycleState.resumed;
+    if (_appPaused != nextPaused) {
+      _appPaused = nextPaused;
+      unawaited(_syncStagePause());
+    }
     if (state == AppLifecycleState.resumed && _awaitingGitHubStarReturn) {
       _awaitingGitHubStarReturn = false;
       unawaited(_handleReturnFromGitHub());
@@ -359,6 +444,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       _stageError = null;
     });
     unawaited(_controller.setHudVisible(false));
+    if (_shouldPauseStage) {
+      unawaited(_controller._paused ? _controller._reapplyPaused() : _controller.setPaused(true));
+    }
     final fireUnlock = _pendingUnlockFx;
     _pendingUnlockFx = false;
     unawaited(_pushConfigToStage(triggerUnlockFx: fireUnlock));
@@ -375,7 +463,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     if (triggerUnlockFx) {
       await _controller.playStarUnlockFx();
       if (!mounted) return;
-      unawaited(_playUnlockHaptics());
+      _playUnlockHaptics();
     }
     _schedulePreviewCapture(
       delay: triggerUnlockFx ? const Duration(milliseconds: 1400) : const Duration(milliseconds: 650),
@@ -390,6 +478,10 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     if (_lastCapturedKey == key) return;
     _captureTimer = Timer(delay, () {
       if (!mounted || !_stageReady) return;
+      if (_shouldPauseStage) {
+        _pendingPreviewCaptureKey = key;
+        return;
+      }
       unawaited(_captureAndCachePreview(key));
     });
   }
@@ -415,33 +507,33 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
 
   void _onBridgeEvent(String name, int combo) {
     widget.onBridgeEvent?.call(name, combo);
+    if (name == 'star_unlocked') {
+      // The unlock sound has its own switch.
+      _playUnlockHaptics();
+      return;
+    }
+    if (!Feel.prefs.value.haptics) return;
     switch (name) {
       case 'whale_pet':
         if (combo >= 3) {
-          unawaited(HapticFeedback.mediumImpact());
           Feel.moment(Haptic.launch);
         } else {
-          unawaited(HapticFeedback.lightImpact());
+          Feel.tap();
         }
       case 'letter_open':
-        unawaited(HapticFeedback.selectionClick());
+        Feel.tick();
       case 'vinyl_toggle':
-        unawaited(HapticFeedback.selectionClick());
         Feel.tick();
       case 'fireplace_stoke':
-        unawaited(HapticFeedback.lightImpact());
         Feel.tap();
       case 'lamp_toggle':
-        unawaited(HapticFeedback.selectionClick());
         Feel.tick();
-      case 'star_unlocked':
-        unawaited(_playUnlockHaptics());
       default:
         break;
     }
   }
 
-  Future<void> _playUnlockHaptics() async {
+  void _playUnlockHaptics() {
     // Deduplicate when `playStarUnlockFx()` and the engine's `star_unlocked` bridge
     // echo arrive together during the same unlock ceremony.
     final now = DateTime.now();
@@ -449,11 +541,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       return;
     }
     _lastUnlockHapticAt = now;
-    unawaited(HapticFeedback.mediumImpact());
     Feel.moment(Haptic.launch, Cue.done);
-    if (_inFlutterTest) return;
-    await Future<void>.delayed(const Duration(milliseconds: 110));
-    if (mounted) unawaited(HapticFeedback.lightImpact());
   }
 
   void _selectMood(WhaleIslandMood mood) {
@@ -508,7 +596,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           unawaited(_pushConfigToStage(triggerUnlockFx: true));
         } else {
           _pendingUnlockFx = true;
-          unawaited(_playUnlockHaptics());
+          _playUnlockHaptics();
         }
       } else {
         Feel.moment(Haptic.question);
@@ -521,12 +609,17 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   Future<void> _connectAndVerify() async {
     final l10n = context.l10n;
     Feel.tap();
-    await showGitHubSignInSheet(
-      context,
-      account: workshopAccountProvider,
-      title: l10n.stargazerSignInTitle,
-      lead: l10n.stargazerSignInLead,
-    );
+    _pushCover();
+    try {
+      await showGitHubSignInSheet(
+        context,
+        account: workshopAccountProvider,
+        title: l10n.stargazerSignInTitle,
+        lead: l10n.stargazerSignInLead,
+      );
+    } finally {
+      _popCover();
+    }
     if (!mounted) return;
     if (ref.read(workshopAccountProvider).phase == WorkshopAccountPhase.signedIn) {
       await _verifyAndClaim();
@@ -538,12 +631,17 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final account = ref.read(workshopAccountProvider);
     if (account.phase != WorkshopAccountPhase.signedIn) {
       final l10n = context.l10n;
-      await showGitHubSignInSheet(
-        context,
-        account: workshopAccountProvider,
-        title: l10n.stargazerSignInTitle,
-        lead: l10n.stargazerSignInLead,
-      );
+      _pushCover();
+      try {
+        await showGitHubSignInSheet(
+          context,
+          account: workshopAccountProvider,
+          title: l10n.stargazerSignInTitle,
+          lead: l10n.stargazerSignInLead,
+        );
+      } finally {
+        _popCover();
+      }
       if (!mounted || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) return;
     }
     final synced = await ref.read(stargazerVerifyProvider.notifier).syncWhaleIslandClaim();
@@ -567,7 +665,10 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
 
   void _retryStage() {
     Feel.tap();
-    _controller._ready = false;
+    _controller
+      .._ready = false
+      .._paused = false;
+    _pendingPreviewCaptureKey = null;
     setState(() {
       _stageError = null;
       _stageReady = false;
@@ -582,7 +683,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     setState(() => _capturingPoster = true);
     Uint8List? snapshotBytes;
     try {
-      final raw = await _controller.captureWebP(width: 960, height: 870);
+      // 3x the card's 316-point-wide artwork slot, at the cut-out's aspect.
+      final raw = await _controller.captureWebP(width: 1080, height: 885, cutout: true);
       if (raw != null && raw.isNotEmpty) {
         snapshotBytes = WhaleIslandPreviewCache.decodeDataUrlOrBase64(raw);
       }
@@ -596,23 +698,30 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final stargazer = egg.stargazer;
     final account = ref.read(workshopAccountProvider);
     final signedIn = account.phase == WorkshopAccountPhase.signedIn;
+    final dna = _ownDna(egg, account);
     final data = WhaleIslandPosterData(
-      dna: _ownDna(egg, account),
+      dna: dna,
       starLit: stargazer != null,
       serialNo: stargazer?.serialNo,
       githubId: stargazer?.githubId ?? (signedIn ? account.id : null),
       handle: stargazer?.login ?? (signedIn ? account.login : null),
       daysTogether: computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)()),
       starredAtMs: stargazer?.starredAtMs,
+      mood: _selectedMood ?? dna.defaultMood,
       snapshotBytes: snapshotBytes,
     );
-    await showWhaleIslandPosterSheet(
-      context,
-      data: data,
-      capturePng: widget.posterCaptureOverride,
-      onSavePng: widget.onSavePosterPng,
-      onSharePng: widget.onSharePosterPng,
-    );
+    _pushCover();
+    try {
+      await showWhaleIslandPosterSheet(
+        context,
+        data: data,
+        capturePng: widget.posterCaptureOverride,
+        onSavePng: widget.onSavePosterPng,
+        onSharePng: widget.onSharePosterPng,
+      );
+    } finally {
+      _popCover();
+    }
   }
 
   Future<void> _closeSheet() async {
@@ -672,15 +781,19 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
 
     final serialNo = guest?.serialNo ?? stargazer?.serialNo;
     final numbered = serialNo != null;
-    final title = numbered ? l10n.whaleIslandNumberedTitle(serialNo) : l10n.whaleIslandTitle;
+    final title = english ? whaleIslandRoomNameEn(dna.theme) : dna.theme.labelZh;
     final caption = switch ((guest, stargazer)) {
       (final guest?, _) => [
+        l10n.whaleIslandNumberedTitle(guest.serialNo),
         if (guest.handle case final handle?) '@$handle',
-        ...dna.summaryTags(english: english),
       ].join(' · '),
-      (_, final stargazer?) when numbered =>
-        '@${stargazer.login} · ${l10n.whaleIslandGithubIdTag(stargazer.githubId)} · ${_formatStageDate(stargazer.starredAtMs)}',
-      _ => dna.summaryTags(english: english).join(' · '),
+      (_, final stargazer?) => [
+        if (serialNo != null) l10n.whaleIslandNumberedTitle(serialNo) else l10n.whaleIslandCardUnnumbered,
+        '@${stargazer.login}',
+        l10n.whaleIslandDaysTogether(computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)())),
+      ].join(' · '),
+      // Unclaimed: the traits it was rolled with; the claim card below says the rest.
+      _ => dna.summaryTags(english: english).skip(1).join(' · '),
     };
 
     return Scaffold(
@@ -691,7 +804,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
         children: [
           // Room-coloured ground so the very first frame — and the edges the 3D canvas
           // leaves bare — read as dusk rather than as a black hole.
-          Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: _stageBackdrop(dna.theme)))),
+          Positioned.fill(
+            child: DecoratedBox(decoration: BoxDecoration(gradient: _stageBackdrop(dna.theme))),
+          ),
           Positioned.fill(child: stageWidget),
           // Scrims: the chrome has to stay legible over a bright morning room without
           // sitting on panels of its own.
@@ -713,7 +828,12 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                     if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
                   });
                 },
-                child: _StageLoadingView(theme: dna.theme, label: l10n.whaleIslandStageLoading),
+                child: _StageLoadingView(
+                  theme: dna.theme,
+                  title: title,
+                  english: english,
+                  label: l10n.whaleIslandStageLoading,
+                ),
               ),
             ),
           // Title line, and the only two round chrome buttons.
@@ -735,15 +855,22 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                           children: [
                             Text(
                               title,
+                              key: const ValueKey('whale-island-stage-title'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                shadows: _stageTextShadows,
-                              ),
+                              style:
+                                  (english
+                                          ? whaleIslandItalic(size: 25, color: Colors.white, height: 1.15)
+                                          : whaleIslandSerif(
+                                              size: 21,
+                                              color: Colors.white,
+                                              weight: FontWeight.w600,
+                                              spacing: 2.4,
+                                              height: 1.25,
+                                            ))
+                                      .copyWith(shadows: _stageTextShadows),
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 3),
                             Text(
                               caption,
                               key: numbered
@@ -753,7 +880,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                               overflow: TextOverflow.ellipsis,
                               style: AppType.tabular(
                                 (theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
-                                  color: Colors.white.withValues(alpha: 0.72),
+                                  color: Colors.white.withValues(alpha: 0.74),
+                                  letterSpacing: 0.3,
                                   shadows: _stageTextShadows,
                                 ),
                               ),
@@ -848,32 +976,43 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                       GlassSurface(
                         tier: GlassTier.chrome,
                         grouped: true,
-                        borderRadius: AppShape.radiusLg,
+                        borderRadius: BorderRadius.circular(23),
                         style: chromeStyle,
                         padding: const EdgeInsets.all(5),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                        child: Row(
                           children: [
-                            _StageSegmentBar<WhaleIslandCameraPreset>(
-                              selected: _selectedCamera,
-                              onSelected: _selectCamera,
-                              keyOf: (preset) => ValueKey('whale-island-cam-${preset.wireId}'),
-                              items: [
-                                (WhaleIslandCameraPreset.overview, l10n.whaleIslandCamOverview),
-                                (WhaleIslandCameraPreset.whale, l10n.whaleIslandCamWhale),
-                                (WhaleIslandCameraPreset.plaque, l10n.whaleIslandCamPlaque),
-                              ],
+                            Expanded(
+                              child: _StageSegmentBar<WhaleIslandCameraPreset>(
+                                selected: _selectedCamera,
+                                onSelected: _selectCamera,
+                                keyOf: (preset) => ValueKey('whale-island-cam-${preset.wireId}'),
+                                items: [
+                                  (WhaleIslandCameraPreset.overview, l10n.whaleIslandCamOverview),
+                                  (WhaleIslandCameraPreset.whale, l10n.whaleIslandCamWhale),
+                                  (WhaleIslandCameraPreset.plaque, l10n.whaleIslandCamPlaque),
+                                ],
+                              ),
                             ),
-                            const SizedBox(height: 4),
-                            _StageSegmentBar<WhaleIslandMood>(
-                              selected: activeMood,
-                              onSelected: _selectMood,
-                              keyOf: (mood) => ValueKey('whale-island-mood-${mood.wireId}'),
-                              items: [
-                                (WhaleIslandMood.night, l10n.whaleIslandMoodNight),
-                                (WhaleIslandMood.sunset, l10n.whaleIslandMoodSunset),
-                                (WhaleIslandMood.morning, l10n.whaleIslandMoodMorning),
-                              ],
+                            Container(
+                              width: 0.75,
+                              height: 16,
+                              margin: const EdgeInsets.symmetric(horizontal: 6),
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                            SizedBox(
+                              width: 120,
+                              child: _StageSegmentBar<WhaleIslandMood>(
+                                selected: activeMood,
+                                onSelected: _selectMood,
+                                keyOf: (mood) => ValueKey('whale-island-mood-${mood.wireId}'),
+                                glyph: (mood, color) =>
+                                    CustomPaint(size: const Size.square(18), painter: _MoodGlyphPainter(mood, color)),
+                                items: [
+                                  (WhaleIslandMood.night, l10n.whaleIslandMoodNight),
+                                  (WhaleIslandMood.sunset, l10n.whaleIslandMoodSunset),
+                                  (WhaleIslandMood.morning, l10n.whaleIslandMoodMorning),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -925,16 +1064,20 @@ class _StageScrim extends StatelessWidget {
   );
 }
 
-/// What the stargazer looks at while the room is being built.
+/// What the stargazer looks at while the room is being built: the room's name,
+/// a line, and a thin progress rule.
 class _StageLoadingView extends StatelessWidget {
-  const _StageLoadingView({required this.theme, required this.label});
+  const _StageLoadingView({required this.theme, required this.title, required this.english, required this.label});
 
   final WhaleIslandTheme theme;
+  final String title;
+  final bool english;
   final String label;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final white = Colors.white.withValues(alpha: 0.9);
     return DecoratedBox(
       key: const ValueKey('whale-island-stage-loading'),
       decoration: BoxDecoration(gradient: _stageBackdrop(theme)),
@@ -942,30 +1085,27 @@ class _StageLoadingView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 62,
-              height: 62,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.07),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.75),
-              ),
-              child: Icon(AppIcons.whaleIsland, size: 26, color: Colors.white.withValues(alpha: 0.78)),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: english
+                  ? whaleIslandItalic(size: 30, color: white)
+                  : whaleIslandSerif(size: 26, color: white, weight: FontWeight.w600, spacing: 4),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             Text(
               label,
-              style: textTheme.labelMedium?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
+              style: textTheme.labelMedium?.copyWith(color: Colors.white.withValues(alpha: 0.56), letterSpacing: 0.4),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
             SizedBox(
-              width: 92,
+              width: 72,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: LinearProgressIndicator(
-                  minHeight: 2,
+                  minHeight: 1.5,
                   backgroundColor: Colors.white.withValues(alpha: 0.10),
-                  valueColor: AlwaysStoppedAnimation(Colors.white.withValues(alpha: 0.62)),
+                  valueColor: AlwaysStoppedAnimation(Colors.white.withValues(alpha: 0.56)),
                 ),
               ),
             ),
@@ -988,14 +1128,6 @@ GlassStyle _stageChromeStyle(WhaleIslandTheme islandTheme) {
     hairlineWidth: 0.75,
     shadows: [BoxShadow(color: Colors.black.withValues(alpha: 0.32), blurRadius: 24, offset: const Offset(0, 8))],
   );
-}
-
-String _formatStageDate(int utcMs) {
-  final dt = DateTime.fromMillisecondsSinceEpoch(utcMs, isUtc: true).toLocal();
-  final y = dt.year.toString().padLeft(4, '0');
-  final m = dt.month.toString().padLeft(2, '0');
-  final d = dt.day.toString().padLeft(2, '0');
-  return '$y.$m.$d';
 }
 
 /// Round 38dp chrome button used for Poster and Close.
@@ -1065,14 +1197,22 @@ class _StageCard extends StatelessWidget {
   );
 }
 
-/// Equal-width segmented control with a sliding selection pill.
+/// Equal-width segmented control with a sliding selection pill. With [glyph],
+/// each segment draws that instead of its label, which becomes its tooltip.
 class _StageSegmentBar<T> extends StatelessWidget {
-  const _StageSegmentBar({required this.items, required this.selected, required this.onSelected, required this.keyOf});
+  const _StageSegmentBar({
+    required this.items,
+    required this.selected,
+    required this.onSelected,
+    required this.keyOf,
+    this.glyph,
+  });
 
   final List<(T, String)> items;
   final T selected;
   final ValueChanged<T> onSelected;
   final Key Function(T) keyOf;
+  final Widget Function(T value, Color color)? glyph;
 
   @override
   Widget build(BuildContext context) {
@@ -1082,7 +1222,7 @@ class _StageSegmentBar<T> extends StatelessWidget {
     if (index < 0) index = 0;
 
     return SizedBox(
-      height: 34,
+      height: 36,
       child: Stack(
         children: [
           Positioned.fill(
@@ -1094,7 +1234,10 @@ class _StageSegmentBar<T> extends StatelessWidget {
                 widthFactor: 1 / count,
                 heightFactor: 1,
                 child: const DecoratedBox(
-                  decoration: ShapeDecoration(color: Color(0x2BFFFFFF), shape: StadiumBorder()),
+                  decoration: ShapeDecoration(
+                    color: Color(0x30FFFFFF),
+                    shape: StadiumBorder(side: BorderSide(color: Color(0x1FFFFFFF), width: 0.75)),
+                  ),
                 ),
               ),
             ),
@@ -1110,19 +1253,33 @@ class _StageSegmentBar<T> extends StatelessWidget {
                       customBorder: const StadiumBorder(),
                       onTap: () => onSelected(value),
                       child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: value == selected ? Colors.white : Colors.white.withValues(alpha: 0.62),
-                              fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
+                        child: switch (glyph) {
+                          final glyph? => Tooltip(
+                            message: label,
+                            child: Semantics(
+                              button: true,
+                              selected: value == selected,
+                              label: label,
+                              child: glyph(
+                                value,
+                                value == selected ? Colors.white : Colors.white.withValues(alpha: 0.58),
+                              ),
                             ),
                           ),
-                        ),
+                          null => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: value == selected ? Colors.white : Colors.white.withValues(alpha: 0.62),
+                                fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        },
                       ),
                     ),
                   ),
@@ -1133,6 +1290,55 @@ class _StageSegmentBar<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The three lights as small line drawings: a crescent, the sun going down,
+/// the sun up.
+class _MoodGlyphPainter extends CustomPainter {
+  const _MoodGlyphPainter(this.mood, this.color);
+
+  final WhaleIslandMood mood;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final fill = Paint()..color = color;
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    switch (mood) {
+      case WhaleIslandMood.night:
+        canvas.drawPath(
+          Path.combine(
+            PathOperation.difference,
+            Path()..addOval(Rect.fromCircle(center: c, radius: 6.2)),
+            Path()..addOval(Rect.fromCircle(center: c.translate(3.4, -2.6), radius: 5.2)),
+          ),
+          fill,
+        );
+      case WhaleIslandMood.sunset:
+        final y = c.dy + 2.4;
+        canvas.save();
+        canvas.clipRect(Rect.fromLTRB(0, 0, size.width, y - 1.4));
+        canvas.drawCircle(Offset(c.dx, y), 5.6, fill);
+        canvas.restore();
+        canvas.drawLine(Offset(c.dx - 7.5, y), Offset(c.dx + 7.5, y), line);
+        canvas.drawLine(Offset(c.dx - 3.2, y + 3), Offset(c.dx + 3.2, y + 3), line);
+      case WhaleIslandMood.morning:
+        canvas.drawCircle(c, 3.6, fill);
+        for (var i = 0; i < 8; i++) {
+          final a = i * math.pi / 4;
+          final d = Offset(math.cos(a), math.sin(a));
+          canvas.drawLine(c + d * 5.8, c + d * 7.6, line);
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MoodGlyphPainter old) => old.mood != mood || old.color != color;
 }
 
 /// Star CTA, verification status and scarcity hint shown while unclaimed.
@@ -1157,7 +1363,6 @@ class _UnlitClaimSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
 
     if (verify.phase == StargazerVerifyPhase.checking) {
       return Row(
@@ -1184,9 +1389,10 @@ class _UnlitClaimSection extends StatelessWidget {
       ),
       StargazerVerifyPhase.networkError => l10n.stargazerNetworkError,
       StargazerVerifyPhase.unconfigured => l10n.stargazerUnconfigured,
-      _ => awaitingReturn
-          ? (signedInLogin != null ? l10n.whaleIslandReturnGuideSignedIn : l10n.whaleIslandReturnGuideSignIn)
-          : null,
+      _ =>
+        awaitingReturn
+            ? (signedInLogin != null ? l10n.whaleIslandReturnGuideSignedIn : l10n.whaleIslandReturnGuideSignIn)
+            : null,
     };
     final scarcityText = (claimedCount != null && claimedCount! >= 0)
         ? l10n.whaleIslandStatsScarcity(claimedCount!, formatWhaleIslandSerialDigits(claimedCount! + 1))
@@ -1222,14 +1428,15 @@ class _UnlitClaimSection extends StatelessWidget {
         FilledButton.icon(
           key: const ValueKey('whale-island-star-cta'),
           style: FilledButton.styleFrom(
-            backgroundColor: scheme.primary,
-            foregroundColor: scheme.onPrimary,
+            backgroundColor: const Color(0xFFF7F4EE),
+            foregroundColor: const Color(0xFF1A1D26),
             minimumSize: const Size(0, 44),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 14),
+            shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
+            textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
           ),
           onPressed: onOneTapStar,
-          icon: const Icon(AppIcons.favoriteActive, size: 16),
+          icon: const Icon(AppIcons.favoriteActive, size: 16, color: Color(0xFFD99A2B)),
           label: Text(l10n.whaleIslandOneTapStarCta, textAlign: TextAlign.center, maxLines: 2),
         ),
         const SizedBox(height: 2),
@@ -1382,9 +1589,33 @@ class _WhaleIslandWebViewStageState extends State<_WhaleIslandWebViewStage> {
   @override
   void initState() {
     super.initState();
+    widget.controller._pauseHook = _applyPause;
+    if (widget.controller._paused) unawaited(widget.controller._reapplyPaused());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_start());
     });
+  }
+
+  @override
+  void didUpdateWidget(_WhaleIslandWebViewStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      if (identical(oldWidget.controller._pauseHook, _applyPause)) oldWidget.controller._pauseHook = null;
+      widget.controller._pauseHook = _applyPause;
+      if (widget.controller._paused) unawaited(widget.controller._reapplyPaused());
+    }
+  }
+
+  Future<void> _applyPause(bool paused, int op) async {
+    if (paused) {
+      await widget.controller._run('window.__WHALE_API__?.setPaused?.(true)');
+      if (mounted && op == widget.controller._pauseOp) await _guard.pause();
+    } else {
+      await _guard.resume();
+      if (mounted && op == widget.controller._pauseOp) {
+        await widget.controller._run('window.__WHALE_API__?.setPaused?.(false)');
+      }
+    }
   }
 
   Future<void> _start() async {
@@ -1473,6 +1704,7 @@ class _WhaleIslandWebViewStageState extends State<_WhaleIslandWebViewStage> {
 
   @override
   void dispose() {
+    if (identical(widget.controller._pauseHook, _applyPause)) widget.controller._pauseHook = null;
     _generation++;
     _timeout?.cancel();
     final web = _web;

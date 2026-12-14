@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/fluid_bits.dart';
@@ -573,7 +574,7 @@ class ToolDetail extends StatelessWidget {
         );
       } else {
         // Images belong to the result: under its text, or in its place.
-        final text = view.resultText.trimRight();
+        final text = view.shownResultText.trimRight();
         final images = showImages && view.hasImages
             ? Padding(
                 padding: EdgeInsets.fromLTRB(12, text.isEmpty ? 4 : 0, 12, 12),
@@ -609,6 +610,39 @@ class ToolDetail extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
           child: Text(l10n.chatToolDeclined, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
+        ),
+      );
+    }
+
+    if (view.searchIncomplete) {
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: dsh.warningContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(AppIcons.warning, size: 14, color: dsh.warning),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      l10n.chatSearchIncomplete,
+                      style: theme.textTheme.bodySmall?.copyWith(color: dsh.warning, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -735,7 +769,10 @@ class _ToolGroupState extends State<ToolGroup> {
     final failed = summary.failed;
     final stripImages = _expanded ? const <ToolImageRef>[] : collectToolImageRefs(tools);
 
-    void toggle() => setState(() => _expanded = !_expanded);
+    void toggle() {
+      Feel.tick();
+      setState(() => _expanded = !_expanded);
+    }
     final header = StreamRowFrame(
       onTap: toggle,
       child: Row(

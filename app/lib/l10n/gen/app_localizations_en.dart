@@ -1129,6 +1129,9 @@ class L10nEn extends L10n {
   String get activityStepSuccess => 'Succeeded';
 
   @override
+  String get activityStepIncomplete => 'Incomplete';
+
+  @override
   String get activityStepNeedsPermission => 'Needs permission';
 
   @override
@@ -3073,7 +3076,9 @@ class L10nEn extends L10n {
   String get botsFeaturedPlugins => 'Featured plugins';
 
   @override
-  String get botsPluginSource => 'Plugin info from dshfind';
+  String botsPluginSource(String source) {
+    return 'Plugin info from $source';
+  }
 
   @override
   String get botsPromptIdeas => 'Try this';
@@ -3195,6 +3200,12 @@ class L10nEn extends L10n {
 
   @override
   String get botsPetAlways => 'Always';
+
+  @override
+  String get botsPetFadeIdle => 'Fade when idle';
+
+  @override
+  String get botsPetFadeIdleHint => 'With nothing going on, the pet and your companion fade back a little';
 
   @override
   String get botsPetOverlayShows => 'Show in the floating window';
@@ -3692,6 +3703,31 @@ class L10nEn extends L10n {
   String get botsCreationConnectionChanged => 'The connection changed. Reopen this form to create on the current host.';
 
   @override
+  String get botsTeamModeOff => 'Team mode is off for this conversation';
+
+  @override
+  String get botsTeamModeHint =>
+      'With it on, the lead agent can bring in teammates to split the work, all sharing one task board.';
+
+  @override
+  String get botsTeamModeKept => 'Earlier teammates and tasks are still here.';
+
+  @override
+  String get botsTeamModeOn => 'Turn on team mode';
+
+  @override
+  String get botsTeamModeTurnOff => 'Turn off team mode';
+
+  @override
+  String get botsTeamModeOffDone => 'Team mode is off. Teammates and tasks are kept';
+
+  @override
+  String get botsTeamModeFailed => 'That didn’t switch. Try again';
+
+  @override
+  String get botsTeamModeUnsupported => 'This connection can\'t switch team mode yet';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override
@@ -4140,6 +4176,10 @@ class L10nEn extends L10n {
   String get chatRegeneratedInNewChat => 'Regenerating reply';
 
   @override
+  String get chatRegenerateQueueUnknown =>
+      'Couldn’t check the new chat for carried-over queued messages, so your prompt is back in the box to send when ready';
+
+  @override
   String get chatOpenedInNewChatReattach => 'Sending saves a new version. Add attachments again.';
 
   @override
@@ -4186,6 +4226,16 @@ class L10nEn extends L10n {
 
   @override
   String get chatCreateFailed => 'Couldn’t create chat';
+
+  @override
+  String chatPresetFallback(String missing, String used) {
+    return 'Preset “$missing” isn’t loaded, so this chat starts in “$used”';
+  }
+
+  @override
+  String chatPresetFallbackNoDefault(String used) {
+    return 'No default preset is set, so this chat starts in “$used”';
+  }
 
   @override
   String get chatSendMode => 'Send mode';
@@ -4830,6 +4880,27 @@ class L10nEn extends L10n {
   String get chatCommandCompactionCancelled => 'Compaction cancelled';
 
   @override
+  String get chatCommandCompactionRunning => 'Compacting context…';
+
+  @override
+  String get chatCommandCompactionCancelling => 'Cancelling compaction. Waiting for the host…';
+
+  @override
+  String get chatCommandCompactionUnconfirmed => 'Can’t confirm compaction status right now.';
+
+  @override
+  String get chatCommandCompactionPrevious => 'Last result unconfirmed. Check the chat first.';
+
+  @override
+  String get chatCommandCompactionCheck => 'Check status';
+
+  @override
+  String get chatCommandCompactionResume => 'Resume';
+
+  @override
+  String get chatCommandCompactionStorage => 'Couldn’t save the compaction request. Nothing was submitted.';
+
+  @override
   String get chatCommandCompactionBusy => 'Busy. Try compacting later.';
 
   @override
@@ -5107,6 +5178,9 @@ class L10nEn extends L10n {
   String get chatNoOutput => 'No output';
 
   @override
+  String get chatSearchIncomplete => 'Some folders couldn’t be read, so results may be incomplete';
+
+  @override
   String get chatToolDeclined => 'This tool call was declined';
 
   @override
@@ -5254,6 +5328,388 @@ class L10nEn extends L10n {
   @override
   String chatArtifactSemantics(String name, String description) {
     return '$name, $description';
+  }
+
+  @override
+  String get chatTimeline => 'Timeline';
+
+  @override
+  String chatTimelineSemantics(String title, String percent) {
+    return 'Timeline: $title, $percent done';
+  }
+
+  @override
+  String get chatTimelineTasks => 'Tasks';
+
+  @override
+  String get chatTimelineReports => 'Reports';
+
+  @override
+  String get chatTimelineEmpty => 'No task tree yet';
+
+  @override
+  String chatTimelineBlockedBy(String reason) {
+    return 'Blocked: $reason';
+  }
+
+  @override
+  String get chatTimelineUncertain => 'Still uncertain';
+
+  @override
+  String get chatTimelineForYou => 'For you to do';
+
+  @override
+  String get chatTimelineDone => 'Done';
+
+  @override
+  String get chatTimelineActive => 'In progress';
+
+  @override
+  String get chatTimelinePending => 'Not started';
+
+  @override
+  String get chatTimelineBlocked => 'Blocked';
+
+  @override
+  String chatTimelineReportMinutes(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
+  String chatTimelineReportHours(int hours) {
+    String _temp0 = intl.Intl.pluralLogic(hours, locale: localeName, other: '$hours hours', one: '1 hour');
+    return '$_temp0';
+  }
+
+  @override
+  String get chatTimelineNow => 'Now';
+
+  @override
+  String chatTimelineUpdated(String when) {
+    return 'updated $when';
+  }
+
+  @override
+  String chatTimelineShare(String percent) {
+    return '$percent of its group';
+  }
+
+  @override
+  String chatTimelineTaskCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks', one: '1 task');
+    return '$_temp0';
+  }
+
+  @override
+  String get chatTimelineAsk => 'For you';
+
+  @override
+  String get chatTimelinePaused => 'Paused';
+
+  @override
+  String get chatTimelinePause => 'Pause';
+
+  @override
+  String get chatTimelineResume => 'Resume';
+
+  @override
+  String get chatTimelinePausePlan => 'Pause the whole plan';
+
+  @override
+  String get chatTimelineResumePlan => 'Resume the whole plan';
+
+  @override
+  String get chatTimelinePauseHint => 'DSH stops at a safe point and keeps the progress made';
+
+  @override
+  String get chatTimelineResumeHint => 'DSH picks up where it stopped';
+
+  @override
+  String get chatTimelineDiscuss => 'Note';
+
+  @override
+  String get chatTimelineDiscussHint => 'Saved on the timeline; DSH reads and replies at a safe point';
+
+  @override
+  String get chatTimelinePriority => 'Priority';
+
+  @override
+  String get chatTimelinePriorityNone => 'None';
+
+  @override
+  String get chatTimelineActions => 'More actions';
+
+  @override
+  String chatTimelineAbout(String title) {
+    return 'About “$title”';
+  }
+
+  @override
+  String get chatTimelineNoteHint => 'What should DSH know…';
+
+  @override
+  String get chatTimelineNoteSend => 'Send';
+
+  @override
+  String get chatTimelineYou => 'You';
+
+  @override
+  String get chatTimelineAsked => 'DSH will act on it at a safe point';
+
+  @override
+  String get chatTimelineNoted => 'Note sent to DSH';
+
+  @override
+  String get chatTimelineSavedOnly => 'Saved on the timeline, but DSH wasn’t told. You can tell it again later';
+
+  @override
+  String get chatTimelineUnavailable => 'This host can’t change the timeline from the phone';
+
+  @override
+  String get chatTimelineEditFailed => 'That didn’t go through. Try again';
+
+  @override
+  String get chatTimelineReceiptWaiting => 'Waiting for DSH';
+
+  @override
+  String get chatTimelineReceiptSending => 'Sending';
+
+  @override
+  String get chatTimelineReceiptUnknown => 'May not have arrived';
+
+  @override
+  String get chatTimelineOutcomeApplied => 'Done';
+
+  @override
+  String get chatTimelineOutcomeCompleted => 'Completed';
+
+  @override
+  String get chatTimelineOutcomeAnswered => 'Answered';
+
+  @override
+  String get chatTimelineOutcomeUnavailable => 'Couldn’t be done';
+
+  @override
+  String get chatTimelineOutcomeSuperseded => 'Replaced by a newer request';
+
+  @override
+  String get chatTimelineMsgControls => 'Work controls';
+
+  @override
+  String get chatTimelineMsgNotes => 'Discussion';
+
+  @override
+  String get chatTimelineMsgTask => 'Task';
+
+  @override
+  String get chatTimelineMsgPlan => 'Plan';
+
+  @override
+  String get chatTimelineMsgLatest => 'Latest update';
+
+  @override
+  String get chatTimelineMsgDetails => 'Details';
+
+  @override
+  String get chatTimelineMsgReference => 'Reply reference';
+
+  @override
+  String get chatTimelineMsgPause =>
+      'At a safe checkpoint, pause active and pending tasks in this scope and record why. Keep saved progress and existing blockers. Continue other requested work if any, or finish the turn.';
+
+  @override
+  String get chatTimelineMsgResume =>
+      'Continue the selected work, preserving progress. Check blocked dependencies and activate an eligible leaf before working.';
+
+  @override
+  String get chatTimelineMsgControlReply =>
+      'Record any task state changes. Use the reply reference with timeline_reply to report the outcome or blocker.';
+
+  @override
+  String get chatTimelineMsgNoteRequest =>
+      'At a safe checkpoint, address the user’s message. Save the outcome with timeline_reply using the reply reference, then continue ongoing work.';
+
+  @override
+  String get chatTimelineMsgUserNote => 'User message';
+
+  @override
+  String get chatTimelineChronicle => 'Chronicle';
+
+  @override
+  String get chatTimelineChronicleAll => 'All';
+
+  @override
+  String get chatTimelineChronicleReports => 'Reports';
+
+  @override
+  String get chatTimelineChronicleMilestones => 'Task updates';
+
+  @override
+  String get chatTimelineChronicleDiscussions => 'Discussions';
+
+  @override
+  String get chatTimelineChronicleEmpty => 'Nothing here yet';
+
+  @override
+  String chatTimelineCalls(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count calls', one: '1 call');
+    return '$_temp0';
+  }
+
+  @override
+  String chatTimelineMoved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks moved', one: '1 task moved');
+    return '$_temp0';
+  }
+
+  @override
+  String chatTimelineHiatus(String span) {
+    return 'Idle $span';
+  }
+
+  @override
+  String chatTimelineShowMore(int count) {
+    return '$count more';
+  }
+
+  @override
+  String get chatTimelineShowLess => 'Show less';
+
+  @override
+  String get chatTimelineReadMore => 'Read all';
+
+  @override
+  String get chatTimelineChildReports => 'Child reports';
+
+  @override
+  String chatTimelineInspectRollup(String levels) {
+    return 'Child reports ($levels)';
+  }
+
+  @override
+  String get chatTimelineAwaitingReply => 'Waiting for DSH';
+
+  @override
+  String get chatTimelineOpenDetails => 'Details';
+
+  @override
+  String get chatTimelineHistory => 'History';
+
+  @override
+  String get chatTimelineRelatedReports => 'Related reports';
+
+  @override
+  String get chatTimelineSubtasks => 'Subtasks';
+
+  @override
+  String get chatTimelineDescription => 'Description';
+
+  @override
+  String get chatTimelineDetailsText => 'Details';
+
+  @override
+  String get chatTimelineLatestNote => 'Latest note';
+
+  @override
+  String get chatTimelineUnits => 'Done';
+
+  @override
+  String get chatTimelineWeight => 'Weight';
+
+  @override
+  String get chatTimelineMode => 'Order';
+
+  @override
+  String get chatTimelineSerial => 'One by one';
+
+  @override
+  String get chatTimelineParallel => 'In parallel';
+
+  @override
+  String get chatTimelineCreated => 'Created';
+
+  @override
+  String get chatTimelineLastUpdate => 'Updated';
+
+  @override
+  String get chatTimelineActiveWindow => 'Active';
+
+  @override
+  String get chatTimelineCoverage => 'Covers';
+
+  @override
+  String get chatTimelineWorked => 'Worked';
+
+  @override
+  String chatTimelineWorkedFor(String span) {
+    return 'worked $span';
+  }
+
+  @override
+  String get chatTimelineToolCalls => 'Tool calls';
+
+  @override
+  String get chatTimelineCadence => 'Cadence';
+
+  @override
+  String get chatTimelineProgressLines => 'Progress';
+
+  @override
+  String get chatTimelineWindowTasks => 'Tasks moved in this period';
+
+  @override
+  String chatTimelineAllNotes(int count) {
+    return 'All $count discussions';
+  }
+
+  @override
+  String chatTimelineReportError(String error) {
+    return 'The latest report failed: $error';
+  }
+
+  @override
+  String get chatTimelineGone => 'This is no longer in the Timeline';
+
+  @override
+  String chatTimelineRenamed(String title) {
+    return 'Then called “$title”';
+  }
+
+  @override
+  String get chatTimelineMsgReport => 'Report';
+
+  @override
+  String get chatTimelineMsgProgress => 'Progress';
+
+  @override
+  String get chatTimelineMsgUncertain => 'Open questions';
+
+  @override
+  String get chatTimelineMsgUserActions => 'Things you can do';
+
+  @override
+  String chatTimelineSpanDays(int days, int hours) {
+    return '${days}d ${hours}h';
+  }
+
+  @override
+  String chatTimelineSpanDaysOnly(int days) {
+    String _temp0 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days days', one: '1 day');
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRetrying => 'Retrying…';
+
+  @override
+  String get chatContinuing => 'Continuing…';
+
+  @override
+  String get chatHtmlPage => 'Web page';
+
+  @override
+  String chatHtmlFixMessage(String title, String errors) {
+    return 'The page “$title” hit errors:\n$errors\nPlease fix them and give the complete HTML again.';
   }
 
   @override
@@ -5782,6 +6238,26 @@ class L10nEn extends L10n {
       'Whoa, I saw the star you lit for DSH Go! With your light ahead, the deep sea isn\'t dark at all.';
 
   @override
+  String companionGreetWorkshopLikes(int total) {
+    return 'Good news! Your Workshop creations have reached $total likes — people really love them.';
+  }
+
+  @override
+  String companionGreetWorkshopLikesWork(String title, int total) {
+    return 'Good news! Your “$title” has reached $total likes — people really love it.';
+  }
+
+  @override
+  String companionGreetWorkshopDownloads(int total) {
+    return 'Whoa, your Workshop creations have been installed $total times already!';
+  }
+
+  @override
+  String companionGreetWorkshopDownloadsWork(String title, int total) {
+    return 'Whoa, your “$title” has been installed $total times already!';
+  }
+
+  @override
   String get companionWake => 'Mm... I wasn\'t asleep. Just resting my eyes.';
 
   @override
@@ -6027,7 +6503,7 @@ class L10nEn extends L10n {
   String get companionModelTitle => 'Her model';
 
   @override
-  String get companionModelFullHint => 'Her conversation\'s model; her screen remarks and memory use it too';
+  String get companionModelFullHint => 'Screen remarks and memory use it too';
 
   @override
   String get companionModelFlash => 'DeepSeek Flash';
@@ -9303,7 +9779,11 @@ class L10nEn extends L10n {
   String get engineProvidersStartEngine => 'Start the engine to add providers';
 
   @override
-  String get engineProvidersUnsupported => 'This host doesn’t support custom providers';
+  String get engineProvidersUnsupported => 'Custom providers aren’t available right now';
+
+  @override
+  String get engineProvidersUnavailableBody =>
+      'The host isn’t offering custom provider settings. Usually the model plugin didn’t start, for example because an imported model setting is invalid. It can also mean the host’s DSH is older than 0.2.1. Check the Plugins page for a plugin that failed to load, or restart the engine and try again.';
 
   @override
   String get engineProvidersNotConfiguredHere => 'Not configured on this host';
@@ -9715,6 +10195,37 @@ class L10nEn extends L10n {
     String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count settings', one: '1 setting');
     return '$_temp0';
   }
+
+  @override
+  String get engineGeneralFoldedReplies => 'Replies after collapse';
+
+  @override
+  String get engineGeneralFoldedAll => 'All replies';
+
+  @override
+  String get engineGeneralFoldedFinal => 'Final answer only';
+
+  @override
+  String get engineGeneralParallelUploads => 'Files uploaded at once';
+
+  @override
+  String get enginePersonaTitle => 'Persona';
+
+  @override
+  String get enginePersonaPrefix => 'Persona prefix';
+
+  @override
+  String get enginePersonaSuffix => 'Persona suffix';
+
+  @override
+  String get enginePersonaFooter =>
+      'Added at the very start and end of the system prompt, from the next turn. Double braces reference a variable; a misspelt one fails the turn.';
+
+  @override
+  String get engineActionCards => 'Personalized recommendations';
+
+  @override
+  String get engineActionCardsHint => 'Cards below answers';
 
   @override
   String get featuresCordisSubtitle => 'Dynamic plugins · Cleared when the engine restarts';
@@ -11051,6 +11562,10 @@ class L10nEn extends L10n {
       'Felt as a reply comes in: words faintly, a new paragraph a little firmer, code crisper, a tap as each tool starts and returns';
 
   @override
+  String get feelStreamHapticsCoarse =>
+      'This phone\'s vibration motor can\'t play faint beats in quick succession without them blurring into a buzz, so it keeps to taps, switches and outcomes';
+
+  @override
   String get feelSounds => 'UI sounds';
 
   @override
@@ -11606,6 +12121,12 @@ class L10nEn extends L10n {
   String get hubSessionLoadEarlier => 'Load earlier turns';
 
   @override
+  String get hubSessionShowInChat => 'Show in chat';
+
+  @override
+  String get hubSessionShowSteps => 'Show steps';
+
+  @override
   String get hubSessionError => 'Error';
 
   @override
@@ -11814,7 +12335,7 @@ class L10nEn extends L10n {
   String get hubPluginDetails => 'Plugin details';
 
   @override
-  String get hubPluginFeatured => 'Featured on dshfind';
+  String get hubPluginFeatured => 'Editor’s pick';
 
   @override
   String get hubPluginWebOnly => 'Web only';
@@ -12268,6 +12789,15 @@ class L10nEn extends L10n {
   String get easterEggBadgeVoyagerHint => 'Clue: Visit chimneys.ai above, or add a remote host';
 
   @override
+  String get easterEggBadgeWorkshopTitle => 'Workshop Creator';
+
+  @override
+  String get easterEggBadgeWorkshopDesc => 'Your creation is live in the Workshop for other captains to enjoy';
+
+  @override
+  String get easterEggBadgeWorkshopHint => 'Clue: Publish an approved creation in the Workshop';
+
+  @override
   String get stargazerBadgeTitle => 'Stargazer';
 
   @override
@@ -12484,33 +13014,50 @@ class L10nEn extends L10n {
   String get whaleIslandStarPromptPreviewBtn => 'Preview 3D';
 
   @override
-  String get whaleIslandPosterBtn => 'Poster';
+  String get whaleIslandPosterBtn => 'Card';
 
   @override
-  String get whaleIslandPosterTitle => 'Whale Island Collector Card';
+  String get whaleIslandPosterTitle => 'Whale Island card';
 
   @override
   String get whaleIslandPosterSave => 'Save to Photos';
 
   @override
-  String get whaleIslandPosterShare => 'Share Card';
+  String get whaleIslandPosterShare => 'Share card';
 
   @override
-  String get whaleIslandPosterSaved => 'Saved collector card to Photos';
+  String get whaleIslandPosterSaved => 'Saved to Photos';
 
   @override
   String get whaleIslandPosterSaveFailed => 'Couldn\'t save—try system share instead';
 
   @override
-  String get whaleIslandPosterSubtitle => '1 of 829,440 unique dioramas · Numbered edition';
+  String get whaleIslandPosterUnlitHint => 'Star DSH Go to get your number';
 
   @override
-  String get whaleIslandPosterUnlitHint => 'Preview edition · Star on GitHub to engrave your number';
+  String get whaleIslandCardUnnumbered => 'Whale Island · unnumbered';
 
   @override
-  String whaleIslandGithubIdTag(int id) {
-    return 'ID #$id';
-  }
+  String get whaleIslandCardPalette => 'Card colours';
+
+  @override
+  String get whaleIslandCardVerseCreamStudio => 'Afternoon light on the canvas.\nNothing is in a hurry.';
+
+  @override
+  String get whaleIslandCardVerseMidnightGalaxy => 'Deep in the night,\nthe stars and the lamp are still awake.';
+
+  @override
+  String get whaleIslandCardVerseForestLetter =>
+      'Halfway through a letter,\nthe trees outside turned a little greener.';
+
+  @override
+  String get whaleIslandCardVerseSunsetAmber => 'As the sun went down,\nthe little house lit up.';
+
+  @override
+  String get whaleIslandCardVerseDeepseaCabin => 'Outside, the deep sea.\nInside, a warm lamp.';
+
+  @override
+  String get whaleIslandCardVerseSakuraLoft => 'The tea half cold,\nthe blossoms still falling.';
 
   @override
   String get iosSaveToFiles => 'Save to Files';
@@ -12724,7 +13271,27 @@ class L10nEn extends L10n {
   String get iosPhoneLinkDdiPrepare => 'Prepare';
 
   @override
+  String get iosPhoneLinkDdiMount => 'Mount';
+
+  @override
   String get iosPhoneLinkDdiMounted => 'Mounted';
+
+  @override
+  String get iosPhoneLinkDdiMountedHint => 'Developer disk image is mounted on this iPhone.';
+
+  @override
+  String get iosPhoneLinkDdiCachedHint =>
+      'Image cached on this phone. Connect LocalDevVPN and tap Mount to personalize and mount.';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnly => 'Download image cache first';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnlyHint =>
+      'Doesn\'t need LocalDevVPN. Download while GitHub is reachable, then switch to LocalDevVPN to mount.';
+
+  @override
+  String get iosPhoneLinkDdiDownload => 'Download';
 
   @override
   String get iosPhoneLinkWorking => 'Working…';
@@ -13597,8 +14164,554 @@ class L10nEn extends L10n {
 
   @override
   String marketCombinedCount(int count) {
-    return '$count plugins';
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count plugins', one: '1 plugin');
+    return '$_temp0';
   }
+
+  @override
+  String get marketViewOfficial => 'DSH Go Market';
+
+  @override
+  String get marketViewCommunity => 'Community';
+
+  @override
+  String get marketAllCategories => 'All categories';
+
+  @override
+  String get marketResetFilters => 'Reset filters';
+
+  @override
+  String get marketNoFilteredPlugins => 'No matching plugins';
+
+  @override
+  String get marketSourcePro => 'DSH Market Pro';
+
+  @override
+  String get marketSourceDshfind => 'dshfind';
+
+  @override
+  String get marketSwitchSource => 'Switch source';
+
+  @override
+  String get marketSourceNotePro =>
+      'Third-party community directory maintained by Bruce Van (MIT). Not an official DSH Go service; listing is not a security review.';
+
+  @override
+  String get marketSourceNoteDshfind =>
+      'Third-party community directory from dshfind. Not an official DSH Go service; listing is not a security review.';
+
+  @override
+  String get marketOfficialEmpty => 'No plugins in the official market yet';
+
+  @override
+  String get marketTagsTitle => 'Tags';
+
+  @override
+  String get marketFeaturesTitle => 'DSH Go features';
+
+  @override
+  String get marketFeatureNativeSlots => 'Native slots';
+
+  @override
+  String get marketFeatureNativeCards => 'Native cards';
+
+  @override
+  String get marketFeatureMedia => 'Media generation';
+
+  @override
+  String get marketFeatureSettingsPage => 'Native settings';
+
+  @override
+  String get marketGitBadge => 'Git';
+
+  @override
+  String get marketGitInstallNote => 'This plugin installs from a Git repository and requires access to GitHub.';
+
+  @override
+  String get marketSortLabel => 'Sort';
+
+  @override
+  String get marketSortDefault => 'Default';
+
+  @override
+  String get marketSortTrending => 'Trending';
+
+  @override
+  String get marketSortDownloads => 'Most installed';
+
+  @override
+  String get marketSortLikes => 'Most liked';
+
+  @override
+  String get marketSortNewest => 'Newest';
+
+  @override
+  String get marketStatsDownloads => 'Installs';
+
+  @override
+  String get marketStatsLikes => 'Likes';
+
+  @override
+  String get marketLikeAction => 'Like';
+
+  @override
+  String get marketLikedAction => 'Liked';
+
+  @override
+  String get marketLikeRateLimited => 'Too many requests. Try again shortly.';
+
+  @override
+  String get marketLikeFailed => 'Couldn\'t save. Try again later.';
+
+  @override
+  String get marketReactionsTitle => 'Community impressions';
+
+  @override
+  String get marketReactionsHint => 'Pick up to 2';
+
+  @override
+  String get marketReactionsLimitNotice => 'You can choose up to 2 tags';
+
+  @override
+  String get marketReactionStable => 'Reliable';
+
+  @override
+  String get marketReactionAdapted => 'Well adapted';
+
+  @override
+  String get marketReactionUseful => 'Useful';
+
+  @override
+  String get marketReactionCute => 'Great look';
+
+  @override
+  String get marketReactionPolished => 'Polished';
+
+  @override
+  String get marketReactionFun => 'Fun';
+
+  @override
+  String get mcpAddTitle => 'Add MCP server';
+
+  @override
+  String get mcpImport => 'Import from Codex / Claude Code';
+
+  @override
+  String get mcpOff => 'Off';
+
+  @override
+  String get mcpUnrecognized => 'Unrecognized entry; edit it on the host';
+
+  @override
+  String get mcpNotEditable => 'A connector provides this server, so it can’t be edited here';
+
+  @override
+  String get mcpEnableFailed => 'Couldn’t switch on the Connectors plugin';
+
+  @override
+  String get mcpUnsupported => 'This host’s DSH can’t manage MCP servers here';
+
+  @override
+  String get mcpChangedElsewhere => 'This server was just changed elsewhere. Close it and open it again';
+
+  @override
+  String get mcpConflict => 'The server list just changed. Try again';
+
+  @override
+  String get mcpSignIn => 'Sign-in';
+
+  @override
+  String get mcpNameHint => 'Letters, digits, - or _, up to 32 characters';
+
+  @override
+  String get mcpNameFixed => 'The name can’t change after saving';
+
+  @override
+  String get mcpNameRequired => 'Enter a name';
+
+  @override
+  String get mcpTransport => 'Connection';
+
+  @override
+  String get mcpTransportHttp => 'Remote URL';
+
+  @override
+  String get mcpTransportStdio => 'Local command';
+
+  @override
+  String get mcpCommandHelp => 'The command runs on the host with your permissions, outside the sandbox';
+
+  @override
+  String get mcpUrl => 'URL';
+
+  @override
+  String get mcpUrlRequired => 'Enter the server URL';
+
+  @override
+  String get mcpHeaders => 'Headers';
+
+  @override
+  String get mcpHeaderAdd => 'Add header';
+
+  @override
+  String get mcpCommand => 'Command';
+
+  @override
+  String get mcpCommandRequired => 'Enter a command';
+
+  @override
+  String mcpArg(int index) {
+    return 'Argument $index';
+  }
+
+  @override
+  String get mcpArgAdd => 'Add argument';
+
+  @override
+  String get mcpEnv => 'Environment variables';
+
+  @override
+  String get mcpEnvAdd => 'Add variable';
+
+  @override
+  String get mcpCwd => 'Working directory';
+
+  @override
+  String get mcpCwdHint => 'Blank: the host’s default';
+
+  @override
+  String get mcpRowValue => 'Value';
+
+  @override
+  String get mcpRowSecret => 'Secret';
+
+  @override
+  String get mcpRowSecretHelp => 'Values marked secret go to the host’s credentials; the config keeps only a reference';
+
+  @override
+  String get mcpSecretKept => 'Saved. Leave blank to keep it';
+
+  @override
+  String get mcpAuth => 'Authentication';
+
+  @override
+  String get mcpAuthNone => 'None';
+
+  @override
+  String get mcpAuthToken => 'Token';
+
+  @override
+  String get mcpToken => 'Bearer token';
+
+  @override
+  String get mcpTokenRequired => 'Enter a token';
+
+  @override
+  String get mcpClientId => 'Client ID (optional)';
+
+  @override
+  String get mcpScope => 'Scope (optional)';
+
+  @override
+  String get mcpOAuthHelp => 'Once it’s saved and on, sign in right on this page';
+
+  @override
+  String get mcpInheritedNote => 'A plugin adds this server: it can be edited or switched off, not deleted';
+
+  @override
+  String get mcpDelete => 'Delete server';
+
+  @override
+  String mcpDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get mcpDeleteBody => 'Its stored secrets and OAuth grant go with it';
+
+  @override
+  String get mcpProblemNameInvalid => 'Use letters, digits, - and _ only, up to 32 characters';
+
+  @override
+  String get mcpProblemNameTaken => 'A server with this name already exists (case, - and _ don’t count)';
+
+  @override
+  String get mcpProblemUrlInvalid => 'The URL must start with http:// or https://';
+
+  @override
+  String get mcpProblemRowKeyMissing => 'Every row needs a name';
+
+  @override
+  String get mcpProblemRowKeyReserved => 'A row can’t be named __jsExpr';
+
+  @override
+  String get mcpProblemRowKeyDuplicate => 'Two rows share a name (case, - and _ don’t count)';
+
+  @override
+  String get mcpProblemRowSecretMissing => 'A row marked secret needs a value';
+
+  @override
+  String get mcpProblemAuthorizationHeader => 'With a token or OAuth, leave out the Authorization header';
+
+  @override
+  String get mcpProblemNameOAuth =>
+      'With OAuth, the name uses lowercase letters, digits and - and starts with a letter';
+
+  @override
+  String get mcpImportTitle => 'Import MCP servers';
+
+  @override
+  String get mcpImportNote =>
+      'Only the name and the URL or command come along; set headers, tokens, OAuth and environment variables on the server afterwards';
+
+  @override
+  String mcpImportMissing(String path) {
+    return 'No file at $path';
+  }
+
+  @override
+  String mcpImportUnreadable(String path) {
+    return 'Couldn’t read $path';
+  }
+
+  @override
+  String get mcpImportEmpty => 'It holds no MCP servers';
+
+  @override
+  String mcpImportAction(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Import $count',
+      one: 'Import 1',
+      zero: 'Import',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String mcpImportDone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Imported $count servers',
+      one: 'Imported 1 server',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mcpImportDisabled => 'Off in its source';
+
+  @override
+  String mcpImportProject(String project) {
+    return 'Project $project only';
+  }
+
+  @override
+  String get mcpImportImported => 'Imported';
+
+  @override
+  String get mcpImportSkipped => 'Not imported: it changed after it was read';
+
+  @override
+  String mcpImportFailedItem(String message) {
+    return 'Not finished: $message';
+  }
+
+  @override
+  String get mcpBlockedAppEntry => 'The Codex app provides it, and it runs only in Codex';
+
+  @override
+  String get mcpBlockedTemplate => 'It holds a \${…} expression DSH can’t keep';
+
+  @override
+  String get mcpBlockedDirectory => 'Its project folder no longer exists';
+
+  @override
+  String mcpBlockedTransport(String detail) {
+    return 'The $detail connection type isn’t supported';
+  }
+
+  @override
+  String mcpBlockedEnvironment(String detail) {
+    return 'It runs in the Codex environment $detail, not on this host';
+  }
+
+  @override
+  String mcpBlockedEntry(String detail) {
+    return 'The $detail setting is missing or unusable';
+  }
+
+  @override
+  String mcpBlockedNameTaken(String detail) {
+    return 'Its name clashes with the server “$detail”';
+  }
+
+  @override
+  String get mcpBlockedDraft => 'DSH doesn’t accept this configuration:';
+
+  @override
+  String get connectorsOfficial => 'Official connectors';
+
+  @override
+  String get connectorFeishu => 'Feishu';
+
+  @override
+  String get connectorWecom => 'WeCom';
+
+  @override
+  String get connectorDingtalk => 'DingTalk';
+
+  @override
+  String get connectorTencentMeeting => 'Tencent Meeting';
+
+  @override
+  String get connectorTencentDocs => 'Tencent Docs';
+
+  @override
+  String get connectorFeishuHint => 'Use Feishu documents, messages and other authorized features in conversations';
+
+  @override
+  String get connectorWecomHint => 'Use WeCom docs, calendar, meetings, to-dos and messages in conversations';
+
+  @override
+  String get connectorDingtalkHint =>
+      'Use DingTalk calendar, to-dos, docs, AI tables, group chats and contacts in conversations';
+
+  @override
+  String get connectorTencentMeetingHint =>
+      'Use Tencent Meeting meetings, recordings, minutes and reports in conversations';
+
+  @override
+  String get connectorNotionHint => 'Use Notion pages, databases and other authorized content in conversations';
+
+  @override
+  String get connectorTencentDocsHint => 'Use the Tencent Docs content you can access in conversations';
+
+  @override
+  String get connectorLinearHint => 'Use Linear issues, projects and comments in conversations';
+
+  @override
+  String connectorStillRemoving(String title) {
+    return '$title is still being removed. Install it once that finishes';
+  }
+
+  @override
+  String get mcpHostAdd => 'Add to host settings';
+
+  @override
+  String get mcpHostAddHint => 'Set how tools load, timeouts and reconnecting';
+
+  @override
+  String get mcpHostHint => 'An MCP server written in the host\'s settings. Changes apply at once.';
+
+  @override
+  String get mcpHostPlainValues =>
+      'Headers and environment variables are stored as is in the host settings, not in the credential store. For tokens, use Add MCP server.';
+
+  @override
+  String get mcpHeaderLines => 'One per line, Name: value';
+
+  @override
+  String get mcpArgs => 'Arguments';
+
+  @override
+  String get mcpArgLines => 'One argument per line';
+
+  @override
+  String get mcpEnvLines => 'One per line, NAME=value';
+
+  @override
+  String get mcpToolLoading => 'Tool loading';
+
+  @override
+  String get mcpToolLoadingEager => 'All at start';
+
+  @override
+  String get mcpToolLoadingOnDemand => 'When needed';
+
+  @override
+  String get mcpToolLoadingHint =>
+      'For servers with many tools, load them when needed: the model sees a catalog first and fetches a tool when it uses it.';
+
+  @override
+  String get mcpTimeouts => 'Timeouts (seconds)';
+
+  @override
+  String get mcpDefaultsHint => 'Leave a field empty to use the value shown faintly in it.';
+
+  @override
+  String get mcpTimeoutToolCall => 'Each tool call';
+
+  @override
+  String get mcpTimeoutStartup => 'Startup';
+
+  @override
+  String get mcpTimeoutClose => 'Shutdown';
+
+  @override
+  String get mcpReconnect => 'Reconnecting';
+
+  @override
+  String get mcpReconnectOn => 'Reconnect when the connection drops';
+
+  @override
+  String get mcpReconnectAttempts => 'Most attempts';
+
+  @override
+  String get mcpReconnectFirst => 'First wait (seconds)';
+
+  @override
+  String get mcpReconnectLongest => 'Longest wait (seconds)';
+
+  @override
+  String get mcpUseOAuth => 'Sign in with OAuth';
+
+  @override
+  String get mcpHostOAuthHelp =>
+      'Only the OAuth options are set here. To sign in from the app, add the server with Add MCP server';
+
+  @override
+  String get mcpOAuthRequestTimeout => 'Request timeout (seconds)';
+
+  @override
+  String get mcpOAuthWait => 'Authorization wait (seconds)';
+
+  @override
+  String get mcpOpenAuthorization => 'Open the authorization page';
+
+  @override
+  String get mcpHostInherited =>
+      'This server comes from the host\'s defaults: it can be changed or switched off, not deleted';
+
+  @override
+  String get mcpHostDeleteBody => 'It is removed from the host settings. A saved OAuth authorization stays';
+
+  @override
+  String get mcpWholeNumber => 'Attempts must be a whole number above 0';
+
+  @override
+  String get mcpPositiveSeconds => 'Times must be seconds above 0';
+
+  @override
+  String get mcpSecondsTooLong => 'That is too long: about 24 days at most';
+
+  @override
+  String get mcpAdvanced => 'Advanced';
+
+  @override
+  String get mcpAdvancedHint => 'How tools load, timeouts and reconnecting';
+
+  @override
+  String get mcpAdvancedUnavailable =>
+      'These can\'t be changed now: the server isn\'t running, or this host doesn\'t support it yet.';
+
+  @override
+  String get mcpAdvancedReadOnly => 'On this host these can only be viewed, not changed from the app.';
+
+  @override
+  String get mcpReconnectOrder => 'The first wait can\'t be longer than the longest wait';
 
   @override
   String get mediaGenerateTile => 'Create';
@@ -15402,6 +16515,9 @@ class L10nEn extends L10n {
   String get phoneFailureRestore => 'Restore configuration';
 
   @override
+  String get phoneFailureDisableThirdParty => 'Disable third-party plugins';
+
+  @override
   String get phoneFailureEnterSafe => 'Enter Safe mode';
 
   @override
@@ -15464,6 +16580,35 @@ class L10nEn extends L10n {
   @override
   String get phoneSafeRestoreNote =>
       'No plugins are uninstalled and no internet is needed. Re-enable disabled plugins anytime.';
+
+  @override
+  String get phoneSafeDisableThirdPartyTitle => 'Disable third-party plugins and restart normally?';
+
+  @override
+  String get phoneSafeDisableThirdPartyStart => 'Disable and restart';
+
+  @override
+  String get phoneSafeDisableThirdPartyNone => 'No third-party plugins are currently enabled';
+
+  @override
+  String get phoneSafeDisableThirdPartyIntro =>
+      'These third-party plugins will be disabled before restarting in normal mode:';
+
+  @override
+  String get phoneSafeDisableThirdPartyNote =>
+      'No plugins are uninstalled and your chats and settings stay intact. Re-enable them anytime in Plugin Manager.';
+
+  @override
+  String get phoneSafeDisableThirdPartyStarting => 'Third-party plugins disabled. Starting normally…';
+
+  @override
+  String get phoneSafeDisableThirdPartyReopening => 'Third-party plugins disabled. Reopening the app to apply…';
+
+  @override
+  String get phoneSafeDisableThirdPartyFailed => 'Couldn’t disable third-party plugins';
+
+  @override
+  String get phoneSafeDisableThirdPartySettings => 'Disable third-party plugins and restart';
 
   @override
   String get phoneSafeLeaveTitle => 'Return to normal mode?';
@@ -15567,6 +16712,17 @@ class L10nEn extends L10n {
   @override
   String phoneLogLineCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count lines', one: '1 line');
+    return '$_temp0';
+  }
+
+  @override
+  String phoneSafeDisableThirdPartySettingsHint(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Disable $count enabled third-party plugins and restart normally without uninstalling or deleting chats',
+      one: 'Disable 1 enabled third-party plugin and restart normally without uninstalling or deleting chats',
+    );
     return '$_temp0';
   }
 
@@ -16229,12 +17385,25 @@ class L10nEn extends L10n {
   String get phoneInterruptionRebuild => 'Rebuild record';
 
   @override
+  String get phoneInterruptionNoticeTitle => 'Last phone task was cut off';
+
+  @override
+  String get phoneInterruptionUnknownAction => 'Action not recorded';
+
+  @override
   String phoneInterruptionHint(int count) {
-    return '$count tasks were interrupted or failed to save completion—actions may already have taken effect. Check first.\n\nAcknowledging only confirms you saw this; it neither resumes actions nor proves background resources were freed.';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count tasks hadn’t finished when the app closed (the latest is shown above), so their actions may already have happened. Check the apps they were using.',
+      one: 'This task hadn’t finished when the app closed, so its action may already have happened. Check the app it was using.',
+    );
+    return '$_temp0\nPhone control still works. Clearing this record doesn’t redo anything.';
   }
 
   @override
-  String get phoneInterruptionAcknowledge => 'I checked the interruption notice';
+  String get phoneInterruptionAcknowledge => 'Checked, keep using';
 
   @override
   String get phoneInterruptionRetry => 'Retry saving or reading';
@@ -17757,9 +18926,9 @@ class L10nEn extends L10n {
   String get pluginsAll => 'All';
 
   @override
-  String pluginsMarketCount(int count) {
+  String pluginsMarketCount(int count, String source) {
     String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count plugins', one: '1 plugin');
-    return '$_temp0 · from dshfind';
+    return '$_temp0 · from $source';
   }
 
   @override
@@ -18718,6 +19887,134 @@ class L10nEn extends L10n {
   String get pluginsLoadRemoteLogs => 'Check the engine logs on this host.';
 
   @override
+  String get pluginsWorkshopSection => 'Workshop items';
+
+  @override
+  String pluginsWorkshopCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count workshop items',
+      one: '1 workshop item',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pluginsWorkshopNotFound => 'Not found in Workshop';
+
+  @override
+  String get pluginsWorkshopUnavailable => 'Not available from Workshop';
+
+  @override
+  String get pluginsWorkshopNeedHostForPlugins => 'Connect a host that can install plugins';
+
+  @override
+  String get pluginsWorkshopShareTitle => 'Share setup';
+
+  @override
+  String get pluginsWorkshopShareDefaultName => 'My setup';
+
+  @override
+  String get pluginsWorkshopShareNameHint => 'Setup name (optional)';
+
+  @override
+  String get pluginsWorkshopKindPet => 'Pixel pet';
+
+  @override
+  String get pluginsWorkshopKindCompanion => 'Companion';
+
+  @override
+  String get pluginsWorkshopKindTheme => 'Theme';
+
+  @override
+  String get pluginsWorkshopInstallFailed => 'Couldn’t install from Workshop';
+
+  @override
+  String get connectorsTitle => 'Connectors & MCP';
+
+  @override
+  String get connectorsEntrySubtitle => 'Connector accounts and the Host\'s MCP servers';
+
+  @override
+  String get connectorsHint =>
+      'Official connectors such as Feishu and DingTalk, and the MCP servers the host runs. Open a connector to sign in to its account.';
+
+  @override
+  String get connectorsAccounts => 'Accounts';
+
+  @override
+  String get connectorsServers => 'MCP servers';
+
+  @override
+  String get connectorsEmpty => 'No connectors or MCP servers yet';
+
+  @override
+  String get connectorsEmptyHint =>
+      'Switch on an official connector such as Feishu, DingTalk or Notion in plugins, or add an MCP server in the host’s config';
+
+  @override
+  String get connectorsFailed => 'That didn’t work. Try again';
+
+  @override
+  String get connectorsActions => 'More actions';
+
+  @override
+  String get connectorsProbe => 'Test connection';
+
+  @override
+  String get connectorsRestart => 'Restart';
+
+  @override
+  String get connectorsStateConnected => 'Connected';
+
+  @override
+  String get connectorsStateConnecting => 'Connecting';
+
+  @override
+  String get connectorsStateAuthorize => 'Needs authorization';
+
+  @override
+  String get connectorsStateFailed => 'Error';
+
+  @override
+  String get connectorsStateStopped => 'Stopped';
+
+  @override
+  String get connectorsRemoved => 'Removed from config; cleanup not finished';
+
+  @override
+  String connectorsProbeOk(int ms) {
+    return 'Reached in $ms ms';
+  }
+
+  @override
+  String get connectorsProbeFailed => 'Couldn’t reach it';
+
+  @override
+  String connectorsTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tools', one: '1 tool');
+    return '$_temp0';
+  }
+
+  @override
+  String get connectorsToolsTruncated => 'Too many tools; only some are listed';
+
+  @override
+  String connectorsStateTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Connected · $count tools',
+      one: 'Connected · 1 tool',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectorsStateCredentials => 'Missing credentials';
+
+  @override
   String get plugslotsSurfaceComposerTools => 'Plus panel tools';
 
   @override
@@ -19573,7 +20870,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get remoteErrNoShell => 'Host has no sh. Only Linux and macOS are supported.';
+  String get remoteErrNoShell => 'Host has no usable sh. A Windows host needs Git for Windows.';
 
   @override
   String get remoteErrFingerprintChanged => 'Host fingerprint changed. Disconnected.';
@@ -21012,6 +22309,319 @@ class L10nEn extends L10n {
   String get searchKwRemoteCompactHistory => 'compact slim lite history tools transfer bandwidth remote';
 
   @override
+  String get devicesTitle => 'Signed-in devices';
+
+  @override
+  String get devicesHint => 'Phones, computers and browsers signed in to this host. Sign out any you don’t recognize.';
+
+  @override
+  String get devicesEntryHint => 'See which devices are connected to this host';
+
+  @override
+  String get devicesLoadFailed => 'Couldn’t load the device list';
+
+  @override
+  String get devicesUnavailable => 'This host doesn’t provide a device list';
+
+  @override
+  String get devicesThisDevice => 'This device';
+
+  @override
+  String get devicesOnline => 'Online';
+
+  @override
+  String devicesLastSignIn(String when) {
+    return 'Signed in $when';
+  }
+
+  @override
+  String get devicesInsecure => 'Not encrypted';
+
+  @override
+  String get devicesKindPhone => 'Phone';
+
+  @override
+  String get devicesKindDesktop => 'Desktop app';
+
+  @override
+  String get devicesKindBrowser => 'Browser';
+
+  @override
+  String get devicesKindOther => 'Other device';
+
+  @override
+  String get devicesSignOut => 'Sign out';
+
+  @override
+  String devicesSignOutTitle(String name) {
+    return 'Sign out “$name”?';
+  }
+
+  @override
+  String get devicesSignOutBody => 'It will have to sign in again to connect to this host.';
+
+  @override
+  String devicesSignedOut(String name) {
+    return '“$name” has been signed out';
+  }
+
+  @override
+  String devicesSignOutUnconfirmed(String name) {
+    return 'Couldn’t confirm “$name” is fully signed out. Some sign-ins may already be revoked; check again shortly.';
+  }
+
+  @override
+  String get devicesSignOutNotFound => 'That device couldn’t be found. It may have signed out already.';
+
+  @override
+  String get devicesSignOutInProgress => 'Signing out. Check again in a moment.';
+
+  @override
+  String get devicesSignOutUnsupported => 'This device’s sign-in can’t be revoked remotely';
+
+  @override
+  String get devicesSignOutFailed => 'Couldn’t sign out. Try again.';
+
+  @override
+  String get dsImportTitle => 'Import DeepSeek chats';
+
+  @override
+  String dsImportHint(int max) {
+    return 'Your DeepSeek chat history comes into this workspace, one session per chat, up to $max at a time.';
+  }
+
+  @override
+  String get dsImportUnavailable => 'This host can’t import DeepSeek chats';
+
+  @override
+  String get dsImportFromAccount => 'From the host’s DeepSeek account';
+
+  @override
+  String get dsImportFromAccountHint =>
+      'The host asks DeepSeek for an export, then downloads and imports it. This can take a few minutes.';
+
+  @override
+  String get dsImportFromArchive => 'Choose an export ZIP';
+
+  @override
+  String get dsImportFromArchiveHint => 'The file from “Export all chats” in DeepSeek’s settings';
+
+  @override
+  String get dsImportStarting => 'Starting…';
+
+  @override
+  String get dsImportExporting => 'DeepSeek is preparing the export…';
+
+  @override
+  String dsImportDownloading(String received, String total) {
+    return 'Downloading the export $received / $total MB';
+  }
+
+  @override
+  String dsImportProgress(int done, int total) {
+    return 'Importing $done / $total';
+  }
+
+  @override
+  String get dsImportKeepsWritten => 'If you cancel or the connection drops, chats already imported are kept';
+
+  @override
+  String dsImportDone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count chats', one: '1 chat');
+    return 'Imported $_temp0';
+  }
+
+  @override
+  String dsImportSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count chats couldn’t be imported',
+      one: '1 chat couldn’t be imported',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dsImportOmitted(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count more chats are over the limit and weren’t imported',
+      one: '1 more chat is over the limit and wasn’t imported',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get dsImportOpen => 'Open the first one';
+
+  @override
+  String get dsImportCancelled => 'Cancelled. Chats already imported are kept.';
+
+  @override
+  String get dsImportInterrupted => 'The connection dropped. Chats already imported are kept; you can import again.';
+
+  @override
+  String get dsImportFailed => 'Import failed. Try again.';
+
+  @override
+  String get dsImportBusy => 'Another import is running on the host. Try again later.';
+
+  @override
+  String get dsImportSignedOut => 'The host isn’t signed in to DeepSeek, or the account has no chats';
+
+  @override
+  String get dsImportExportTimeout => 'DeepSeek took too long to export. Try again later.';
+
+  @override
+  String get dsImportExportFailed => 'Couldn’t get the export from DeepSeek. Try again later.';
+
+  @override
+  String get dsImportTooLarge => 'The file is larger than the host allows';
+
+  @override
+  String get dsImportNotExport => 'This isn’t a DeepSeek export ZIP, or it’s damaged';
+
+  @override
+  String get dsImportEmpty => 'The export has no chats';
+
+  @override
+  String get dsImportNoWorkspace => 'This workspace no longer exists';
+
+  @override
+  String get dsImportPhaseExport => 'Export';
+
+  @override
+  String get dsImportPhaseDownload => 'Download';
+
+  @override
+  String get dsImportPhaseWrite => 'Write';
+
+  @override
+  String get dsImportWriting => 'Writing sessions';
+
+  @override
+  String get devicesSignOutShort => 'Sign out';
+
+  @override
+  String get execHostTitle => 'Runs on';
+
+  @override
+  String get execHostLocal => 'This host';
+
+  @override
+  String get execHostLocalHint => 'Commands and files stay on the machine DSH runs on';
+
+  @override
+  String get execHostHint =>
+      'Where this session’s commands and file reads and writes happen. Other computers connect over SSH: pick one, then a folder.';
+
+  @override
+  String get execHostPickFolder => 'Pick a folder';
+
+  @override
+  String get execHostFailed => 'That didn’t change. Try again';
+
+  @override
+  String get execHostListFailed => 'Couldn’t read this computer’s folders';
+
+  @override
+  String get execHostNoFolders => 'No folders in here';
+
+  @override
+  String get execHostTruncated => 'Too many folders; only some are listed';
+
+  @override
+  String execHostRunHere(String folder) {
+    return 'Run in “$folder”';
+  }
+
+  @override
+  String get execHostRunHereEmpty => 'Run here';
+
+  @override
+  String get execHostLocalPhone => 'This phone';
+
+  @override
+  String get execHostLocalPhoneHint => 'Commands and files stay on this phone';
+
+  @override
+  String get execHostEmptyTitle => 'No computers to run on yet';
+
+  @override
+  String get execHostEmptyRemote => 'Add a Host to ~/.ssh/config on the computer DSH runs on, and it shows up here.';
+
+  @override
+  String get execHostEmptyLocal =>
+      'Computers you add under Remote show up here. Pick one and commands run there while the conversation stays on your phone.';
+
+  @override
+  String get execHostAdd => 'Add a computer';
+
+  @override
+  String execHostConnecting(String host) {
+    return 'Connecting to $host…';
+  }
+
+  @override
+  String get execHostPreparing =>
+      'The first connection sets up a place to run on this computer. It can take half a minute';
+
+  @override
+  String get execHostHome => 'Home';
+
+  @override
+  String get execHostEnterPath => 'Enter a path';
+
+  @override
+  String get execHostPathHint => 'Full path';
+
+  @override
+  String execHostHiddenCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count more hidden folders',
+      one: '1 more hidden folder',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get execHostShowHidden => 'Show';
+
+  @override
+  String get execHostErrNoFolder => 'That folder isn’t on this computer';
+
+  @override
+  String get execHostErrUnknownHost => 'This computer is no longer on the list';
+
+  @override
+  String get execHostErrRefused => 'This session can’t change where it runs right now';
+
+  @override
+  String get execHostErrHostKey => 'This computer’s host key doesn’t match the one on record, so it wasn’t connected';
+
+  @override
+  String get execHostErrAuth => 'Sign-in was refused. Check the user name and key';
+
+  @override
+  String get execHostErrNoHost => 'Couldn’t find this computer. Check the address';
+
+  @override
+  String get execHostErrConnRefused => 'This computer refused the connection. Make sure SSH is on';
+
+  @override
+  String get execHostErrNetwork => 'Couldn’t reach this computer. Check the network';
+
+  @override
+  String get execHostErrPrepare => 'Couldn’t set up a place to run on this computer';
+
+  @override
+  String get execHostErrUnavailable => 'Couldn’t reach this computer';
+
+  @override
   String get remotePairEntry => 'Pair a computer by scanning';
 
   @override
@@ -21576,6 +23186,9 @@ class L10nEn extends L10n {
   String get searchKwPetDisplayWhen => 'pet display,when to show';
 
   @override
+  String get searchKwPetFade => 'fade,dim,transparent,always visible';
+
+  @override
   String get searchKwPetOverlayShows => 'floating companion,room companion,pixel pet,live2d';
 
   @override
@@ -21757,6 +23370,13 @@ class L10nEn extends L10n {
   String get searchKwQuickPanel => 'swipe,left swipe,shortcuts,gesture,quick panel,quick access';
 
   @override
+  String get searchNeedsSlimShown => 'Put away in Simple mode';
+
+  @override
+  String get searchKwSlimMode =>
+      'simple,simplify,hide,declutter,too many features,bloat,companion,room,tavern,pet,whale island,community,forum';
+
+  @override
   String get selfUpdateTransport => 'Installation route';
 
   @override
@@ -21874,6 +23494,11 @@ class L10nEn extends L10n {
   @override
   String get backupUnknown =>
       'Restore outcome unknown (won’t auto-retry). Reconnect to the target host to check, or verify there directly.';
+
+  @override
+  String backupPartial(String id) {
+    return 'The host created a chat (ID: $id), but its history may be incomplete. Check it before importing again.';
+  }
 
   @override
   String backupFailed(String code) {
@@ -22225,6 +23850,30 @@ class L10nEn extends L10n {
 
   @override
   String get shellGetStarted => 'Start';
+
+  @override
+  String get shellOfficialChannelsTitle => 'Download only from official channels';
+
+  @override
+  String get shellOfficialChannelsMessage =>
+      'Unofficial websites and modified builds posing as DSH Go have appeared and may contain malware. Download only from the official channels below, never from third-party sources.';
+
+  @override
+  String get shellOfficialDownloadSection => 'Official download channels';
+
+  @override
+  String get shellOfficialGithubRepo => 'GitHub repository';
+
+  @override
+  String get shellOfficialWebsite => 'Official website';
+
+  @override
+  String shellOfficialAuthorSection(String author) {
+    return 'Author profiles · $author';
+  }
+
+  @override
+  String get shellOfficialChannelsContinue => 'I understand, continue';
 
   @override
   String get shellUsagePrivacyNotice => 'Use and privacy notice';
@@ -23119,6 +24768,163 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get autoResumeTitle => 'After the restart';
+
+  @override
+  String autoResumeWaiting(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'The host restarted with $count sessions mid-task',
+      one: 'The host restarted with 1 session mid-task',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get autoResumeWaitingBody => 'Pick them up and DSH carries on where it stopped';
+
+  @override
+  String autoResumeMoving(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bringing $count sessions back',
+      one: 'Bringing 1 session back',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get autoResumeMovingBody => 'You’ll see here when they’re back';
+
+  @override
+  String get autoResumeSettled => 'Recovery after the restart is done';
+
+  @override
+  String autoResumeSettledBody(int resumed, int failed) {
+    return '$resumed picked up, $failed couldn’t be recovered';
+  }
+
+  @override
+  String get autoResumeAll => 'Resume all';
+
+  @override
+  String get autoResumeDetails => 'Details';
+
+  @override
+  String get autoResumeClear => 'Got it';
+
+  @override
+  String get autoResumeFailed => 'That didn’t go through. Try again';
+
+  @override
+  String get autoResumeNothing => 'Nothing to recover right now';
+
+  @override
+  String autoResumeSheetHint(int limit) {
+    return 'These sessions were mid-task when the host restarted. Choose which to pick up, up to $limit at a time; the rest are let go.';
+  }
+
+  @override
+  String get autoResumeSheetSettled => 'How each session came back after the restart.';
+
+  @override
+  String get autoResumeGroupWaiting => 'Waiting for you';
+
+  @override
+  String get autoResumeGroupNow => 'This time';
+
+  @override
+  String get autoResumeGroupEarlier => 'Earlier';
+
+  @override
+  String get autoResumeLetGo => 'Let them go';
+
+  @override
+  String autoResumeChosen(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Resume $count', one: 'Resume 1');
+    return '$_temp0';
+  }
+
+  @override
+  String get autoResumeQueued => 'Queued';
+
+  @override
+  String get autoResumeResuming => 'Resuming';
+
+  @override
+  String get autoResumeResumed => 'Picked up';
+
+  @override
+  String get autoResumeUnflushed => 'Back, though its last output may not have been saved';
+
+  @override
+  String get autoResumeFailedItem => 'Couldn’t be recovered';
+
+  @override
+  String get autoResumeUntitled => 'Untitled session';
+
+  @override
+  String get slimTitle => 'Simple mode';
+
+  @override
+  String get slimFooter =>
+      'Only what\'s on shows up; anything off leaves the drawer, Settings and the tips. Its data stays, and it comes back when you turn it on. Putting the companion room away also turns off Stay with me.';
+
+  @override
+  String slimInterfaceValue(String mode) {
+    return '$mode · Simple';
+  }
+
+  @override
+  String get slimPets => 'Pet';
+
+  @override
+  String get slimWhaleIsland => 'Whale Island card';
+
+  @override
+  String get slimCompanionDetail => 'Someone to talk to who remembers you';
+
+  @override
+  String get slimTavernDetail => 'Import a character card and start a story';
+
+  @override
+  String get slimPetsDetail => 'The little pet keeping you company in chats';
+
+  @override
+  String get slimWhaleIslandDetail => 'A one-of-a-kind 3D island, just yours';
+
+  @override
+  String get slimCommunityDetail => 'The forum and the groups';
+
+  @override
+  String get slimStepTitle => 'Keep it simple?';
+
+  @override
+  String get slimStepMessage =>
+      'DSH Go does a lot. Put away what you won\'t use; change it anytime in Settings › Interface.';
+
+  @override
+  String get slimStepFull => 'Everything';
+
+  @override
+  String get slimStepFullDetail => 'Every feature stays';
+
+  @override
+  String get slimStepSlimDetail => 'Leave out what you won\'t use';
+
+  @override
+  String get slimPickTitle => 'What won\'t you use?';
+
+  @override
+  String get slimPickMessage =>
+      'Ticked ones are put away with their data kept. Bring them back anytime in Settings › Interface.';
+
+  @override
+  String get slimPickConfirm => 'Put these away';
+
+  @override
   String get porchTab => 'Porch';
 
   @override
@@ -23353,8 +25159,7 @@ class L10nEn extends L10n {
   String get porchVisitGo => 'Set off';
 
   @override
-  String get porchVisitCost =>
-      'Her trips use your model quota. Visits to your home cost you nothing — no battery, no quota.';
+  String get porchVisitCost => 'Her trips and the neighbors she hosts both use your model quota.';
 
   @override
   String porchAwayStatus(String owner) {
@@ -23375,8 +25180,33 @@ class L10nEn extends L10n {
 
   @override
   String porchPairExpiry(int minutes) {
-    return 'Valid for $minutes min · works once';
+    return 'Valid for $minutes min · share it with several friends';
   }
+
+  @override
+  String porchPairArrived(String names) {
+    return 'New neighbors: $names';
+  }
+
+  @override
+  String get porchNeighborSearch => 'Find a neighbor by name, owner or tag';
+
+  @override
+  String porchNeighborSearchEmpty(String query) {
+    return 'No neighbor matches “$query”';
+  }
+
+  @override
+  String get porchNeighborPin => 'Pin';
+
+  @override
+  String get porchNeighborUnpin => 'Unpin';
+
+  @override
+  String get porchNeighborPinned => 'Pinned';
+
+  @override
+  String get porchNeighborUnpinned => 'Unpinned';
 
   @override
   String get porchPairCopy => 'Copy link';
@@ -23506,6 +25336,9 @@ class L10nEn extends L10n {
   String get porchFailVisit => 'She turned back halfway; try again a little later';
 
   @override
+  String get porchFailDraft => 'She couldn\'t finish it this time. Try again, or pick another model';
+
+  @override
   String porchPairWaiting(String fish) {
     return 'Sent to $fish';
   }
@@ -23530,6 +25363,46 @@ class L10nEn extends L10n {
 
   @override
   String get porchPendingWithdraw => 'Withdraw';
+
+  @override
+  String get porchVisitNow => 'Visiting now';
+
+  @override
+  String porchVisitWaiting(String name) {
+    return 'Waiting for $name to reply…';
+  }
+
+  @override
+  String porchVisitThinking(String name) {
+    return '$name is thinking what to say…';
+  }
+
+  @override
+  String porchVisitJournal(String name) {
+    return '$name is writing it up…';
+  }
+
+  @override
+  String get porchVisitStalled => 'A line didn\'t come out during a visit';
+
+  @override
+  String get porchReceiveGuests => 'She hosts visitors herself';
+
+  @override
+  String get porchReceiveGuestsHint => 'When a neighbor visits, she answers in her own words';
+
+  @override
+  String get porchHostCap => 'Hosts in person, per day';
+
+  @override
+  String get porchHostCapNote =>
+      'Guests past the limit still come by; their own companion finishes the visit on their side, on their quota.';
+
+  @override
+  String get porchShareMemories => 'She may talk about your days together';
+
+  @override
+  String get porchShareMemoriesHint => 'She shares one recent moment, minus private details';
 
   @override
   String get speechReadAloud => 'Read aloud';
@@ -24297,6 +26170,17 @@ class L10nEn extends L10n {
 
   @override
   String get stateChatForkUnavailable => 'Can’t branch here';
+
+  @override
+  String get stateChatPresetBroken => 'A plugin in this preset didn’t load';
+
+  @override
+  String get stateChatPresetMissing => 'This preset can’t be found';
+
+  @override
+  String stateChatPresetGone(String preset) {
+    return 'Preset “$preset” isn’t available. The plugin that provides it may have been removed or may not work with this engine version';
+  }
 
   @override
   String get stateChatImagesTooLarge => 'Images are too large. Send fewer at once.';
@@ -25627,13 +27511,14 @@ class L10nEn extends L10n {
   String get tavernNext => 'Next reply';
 
   @override
-  String get tavernErrorNoKey => 'Add a DeepSeek API key in Settings first';
+  String get tavernErrorNoKey =>
+      'Set up a model in Tavern settings first: a DeepSeek API key, or a channel of your own';
 
   @override
-  String get tavernKeyMissing => 'No DeepSeek API key yet';
+  String get tavernKeyMissing => 'No model yet: add a DeepSeek key, or a channel';
 
   @override
-  String get tavernKeyMissingAction => 'Add key';
+  String get tavernKeyMissingAction => 'Set up';
 
   @override
   String get tavernErrorBadKey => 'The API key was refused; check it in Settings';
@@ -27561,7 +29446,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get tavernComposerNoKey => 'Add a key to begin';
+  String get tavernComposerNoKey => 'Set up a model to begin';
 
   @override
   String get tavernWriteOwn => 'Write your own character';
@@ -28688,6 +30573,17 @@ class L10nEn extends L10n {
 
   @override
   String get tavernChannelCopyFromApp => 'Copy from the app\'s channels';
+
+  @override
+  String get tavernSetupDeepSeek => 'Add a DeepSeek API key';
+
+  @override
+  String get tavernSetupChannelNote => 'A third-party, relay or local model';
+
+  @override
+  String tavernChannelFromApp(String name) {
+    return 'The tavern now uses “$name” from the app';
+  }
 
   @override
   String get tavernModelName => 'Model name';
@@ -31388,6 +33284,693 @@ class L10nEn extends L10n {
   String get viewPlaybackSpeed => 'Playback speed';
 
   @override
+  String get viewUiPlotRange => 'Write the range as [min, max]';
+
+  @override
+  String get viewUiPlotEmpty => 'Nothing to draw: no function, point or mark';
+
+  @override
+  String get viewUiQuizAnswer => 'answer must name an option: its index from 0, or its text';
+
+  @override
+  String viewUiSummaryPlot(String value) {
+    return 'Plot: $value';
+  }
+
+  @override
+  String viewUiSummaryQuiz(String value) {
+    return 'Quiz: $value';
+  }
+
+  @override
+  String viewUiReplyForm(String value) {
+    return 'Submit: $value';
+  }
+
+  @override
+  String get viewUiSubmitted => 'Submitted';
+
+  @override
+  String viewUiSubmittedValue(String value) {
+    return 'Submitted: $value';
+  }
+
+  @override
+  String get viewUiSubmitAfterEnd => 'Submit when the reply is complete';
+
+  @override
+  String get viewUiQuizCorrect => 'Correct';
+
+  @override
+  String get viewUiQuizWrong => 'Not quite';
+
+  @override
+  String viewUiQuizAnswerIs(String value) {
+    return 'Answer: $value';
+  }
+
+  @override
+  String get viewUiQuizCheck => 'Check';
+
+  @override
+  String get viewUiQuizRetry => 'Try again';
+
+  @override
+  String get viewUiQuizPickAll => 'Pick all that apply';
+
+  @override
+  String get viewChartArea => 'Area chart';
+
+  @override
+  String get viewAppUntitled => 'Mini app';
+
+  @override
+  String get viewAppStreaming => 'Writing a mini app';
+
+  @override
+  String get viewAppWriting => 'Writing';
+
+  @override
+  String viewAppLines(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count lines', one: '1 line');
+    return '$_temp0';
+  }
+
+  @override
+  String get viewAppIncomplete => 'The mini app wasn’t finished';
+
+  @override
+  String viewAppTooLarge(int size, int limit) {
+    return 'This mini app is $size KB, over the $limit KB limit, so it didn’t run';
+  }
+
+  @override
+  String get viewAppUnsupported => 'Mini apps can’t run on this device. Here’s its source.';
+
+  @override
+  String get viewAppStarting => 'Starting the mini app';
+
+  @override
+  String get viewAppTapToRun => 'Tap to run';
+
+  @override
+  String get viewAppInFullscreen => 'Running full screen';
+
+  @override
+  String get viewAppFullscreen => 'Full screen';
+
+  @override
+  String get viewAppReload => 'Run again';
+
+  @override
+  String get viewAppSource => 'Source';
+
+  @override
+  String get viewAppClosed => 'Mini app stopped';
+
+  @override
+  String viewAppErrors(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count errors', one: '1 error');
+    return '$_temp0';
+  }
+
+  @override
+  String get viewAppFix => 'Ask AI to fix';
+
+  @override
+  String viewAppFixMessage(String title, String errors) {
+    return 'The mini app “$title” ran into errors:\n$errors\nPlease fix them and send the complete dsh-app again.';
+  }
+
+  @override
+  String viewAppOpenLink(String host) {
+    return 'Open $host in the browser?';
+  }
+
+  @override
+  String get viewAppOk => 'OK';
+
+  @override
+  String get viewAppLeft => 'The app tried to leave its page and was loaded again';
+
+  @override
+  String get viewChartScatter => 'Scatter chart';
+
+  @override
+  String get viewChartBubble => 'Bubble chart';
+
+  @override
+  String get viewChartRadar => 'Radar chart';
+
+  @override
+  String get viewChartGauge => 'Gauge';
+
+  @override
+  String get viewChartHeatmap => 'Heatmap';
+
+  @override
+  String get viewChartStackedBar => 'Stacked bar chart';
+
+  @override
+  String get viewChartStackedHorizontalBar => 'Stacked horizontal bar chart';
+
+  @override
+  String get viewChartStackedArea => 'Stacked area chart';
+
+  @override
+  String get viewChartCombo => 'Bar and line chart';
+
+  @override
+  String viewChartUnitRight(String value) {
+    return 'Right axis: $value';
+  }
+
+  @override
+  String viewChartAxisTitle(String label, String unit) {
+    return '$label ($unit)';
+  }
+
+  @override
+  String get viewChartX => 'x';
+
+  @override
+  String get viewChartY => 'y';
+
+  @override
+  String get viewChartSize => 'Size';
+
+  @override
+  String viewChartTarget(String value) {
+    return 'Target $value';
+  }
+
+  @override
+  String get viewChartNoData => 'No data';
+
+  @override
+  String viewChartPointsSemantics(int count, String xLow, String xHigh, String yLow, String yHigh) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count points', one: '1 point');
+    return '$_temp0, x from $xLow to $xHigh, y from $yLow to $yHigh';
+  }
+
+  @override
+  String viewChartTrendSemantics(String value) {
+    return 'trend slope $value';
+  }
+
+  @override
+  String viewChartGaugeSemantics(String value, String low, String high) {
+    return '$value, range $low to $high';
+  }
+
+  @override
+  String viewChartHeatSemantics(int rows, int columns, String high, String low) {
+    String _temp0 = intl.Intl.pluralLogic(rows, locale: localeName, other: '$rows rows', one: '1 row');
+    String _temp1 = intl.Intl.pluralLogic(columns, locale: localeName, other: '$columns columns', one: '1 column');
+    return '$_temp0 × $_temp1, highest $high, lowest $low';
+  }
+
+  @override
+  String viewChartSummaryPoints(String kind, int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count points', one: '1 point');
+    return '$kind, $_temp0';
+  }
+
+  @override
+  String viewChartSummaryHeat(int rows, int columns, String where, String value) {
+    return 'Heatmap $rows×$columns, highest $where=$value';
+  }
+
+  @override
+  String viewChartUnknownKind(String value) {
+    return 'Unknown chart $value, drawn as bars; available: bar, hbar, line, area, donut, scatter, radar, gauge, heatmap, gantt, funnel, waterfall, boxplot, candlestick';
+  }
+
+  @override
+  String viewChartRadarAxes(int count) {
+    return 'A radar chart needs 3–12 axes (categories), this one has $count; drawn as bars';
+  }
+
+  @override
+  String get viewChartStackedKinds => 'Only bar, hbar and area charts stack; stacked ignored';
+
+  @override
+  String get viewChartSkippedPoints => 'Expected an array of points, each with an x and a y; series skipped';
+
+  @override
+  String viewChartBadPoints(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count points lack', one: '1 point lacks');
+    return '$_temp0 a finite x and y; skipped';
+  }
+
+  @override
+  String viewChartPointLimit(int first, int second) {
+    String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first points', one: '1 point');
+    return '$_temp0, exceeding the limit of $second';
+  }
+
+  @override
+  String viewChartGaugeRange(String low, String high) {
+    return 'max must be above min; using $low to $high';
+  }
+
+  @override
+  String viewChartBadBands(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count bands lack', one: '1 band lacks');
+    return '$_temp0 to or tone; ignored';
+  }
+
+  @override
+  String get viewChartExpectedMatrix => 'Expected rows of numbers (an array of arrays)';
+
+  @override
+  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns) {
+    return 'A heatmap holds at most $maxRows rows, $maxColumns columns and $max cells; drawing only the first $rows rows and $columns columns';
+  }
+
+  @override
+  String viewChartFirstCells(int rows, int columns) {
+    return 'Drawing only the first $rows × $columns cells';
+  }
+
+  @override
+  String get viewChartGantt => 'Gantt chart';
+
+  @override
+  String get viewChartFunnel => 'Funnel chart';
+
+  @override
+  String get viewChartWaterfall => 'Waterfall chart';
+
+  @override
+  String get viewChartBoxplot => 'Box plot';
+
+  @override
+  String get viewChartCandlestick => 'Candlestick chart';
+
+  @override
+  String get viewChartToday => 'Today';
+
+  @override
+  String get viewChartMilestone => 'Milestone';
+
+  @override
+  String get viewChartProgress => 'Progress';
+
+  @override
+  String viewChartDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count days', one: '1 day');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartHoursText(String value) {
+    return '$value h';
+  }
+
+  @override
+  String viewChartDateRange(String from, String to) {
+    return '$from – $to';
+  }
+
+  @override
+  String viewChartTaskSemantics(String name, String from, String to) {
+    return '$name: $from to $to';
+  }
+
+  @override
+  String viewChartProgressSemantics(String value) {
+    return 'progress $value';
+  }
+
+  @override
+  String viewChartMilestoneSemantics(String name, String at) {
+    return '$name: $at, milestone';
+  }
+
+  @override
+  String viewChartSummaryGantt(int count, String from, String to) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Gantt chart, $count tasks',
+      one: 'Gantt chart, 1 task',
+    );
+    return '$_temp0, $from to $to';
+  }
+
+  @override
+  String get viewChartShareOfFirst => 'Of the first stage';
+
+  @override
+  String get viewChartConversion => 'Conversion';
+
+  @override
+  String viewChartStageSemantics(String label, String value, String rate) {
+    return '$label $value, conversion $rate';
+  }
+
+  @override
+  String get viewChartRunningTotal => 'Running total';
+
+  @override
+  String viewChartStepSemantics(String label, String change, String total) {
+    return '$label $change, running total $total';
+  }
+
+  @override
+  String viewChartTotalSemantics(String label, String total) {
+    return '$label: total $total';
+  }
+
+  @override
+  String get viewChartMin => 'Min';
+
+  @override
+  String get viewChartQ1 => 'Q1';
+
+  @override
+  String get viewChartMedian => 'Median';
+
+  @override
+  String get viewChartQ3 => 'Q3';
+
+  @override
+  String get viewChartMax => 'Max';
+
+  @override
+  String viewChartOutliers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count outliers', one: '1 outlier');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartSampleCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count values', one: '1 value');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartBoxSemantics(String label, String min, String q1, String median, String q3, String max) {
+    return '$label: min $min, Q1 $q1, median $median, Q3 $q3, max $max';
+  }
+
+  @override
+  String viewChartMedianOf(String label, String value) {
+    return '$label median $value';
+  }
+
+  @override
+  String get viewChartOpen => 'Open';
+
+  @override
+  String get viewChartHigh => 'High';
+
+  @override
+  String get viewChartLow => 'Low';
+
+  @override
+  String get viewChartClose => 'Close';
+
+  @override
+  String get viewChartVolume => 'Volume';
+
+  @override
+  String get viewChartChange => 'Change';
+
+  @override
+  String viewChartCandleSemantics(
+    int count,
+    String from,
+    String to,
+    String high,
+    String low,
+    String close,
+    String change,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles', one: '1 candle');
+    return '$_temp0, $from to $to: high $high, low $low, last close $close, change $change';
+  }
+
+  @override
+  String viewChartSummaryCandles(int count, String close, String change) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles', one: '1 candle');
+    return '$_temp0, last close $close ($change)';
+  }
+
+  @override
+  String get viewChartExpectedTasks => 'Expected an array of tasks, each with a name, a start, and an end or days';
+
+  @override
+  String viewChartBadTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks have', one: '1 task has');
+    return '$_temp0 no readable start date (such as 2026-12-01); skipped';
+  }
+
+  @override
+  String viewChartTaskSwapped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks end', one: '1 task ends');
+    return '$_temp0 before they start; swapped';
+  }
+
+  @override
+  String get viewChartBadDate => 'Expected a date, such as 2026-12-01';
+
+  @override
+  String viewChartItemLimit(int count, int limit) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count items', one: '1 item');
+    return '$_temp0, over the limit of $limit';
+  }
+
+  @override
+  String viewChartFirstItems(int limit) {
+    return 'Drawing only the first $limit';
+  }
+
+  @override
+  String get viewChartExpectedStages => 'Expected an array of stages, each with a label and a value';
+
+  @override
+  String viewChartNegativeStages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count stages are', one: '1 stage is');
+    return '$_temp0 below 0; drawn as 0';
+  }
+
+  @override
+  String get viewChartExpectedSteps =>
+      'Expected an array of steps, each with a label and a value; mark a total with total: true';
+
+  @override
+  String get viewChartExpectedBoxes => 'Expected boxes, each with values, or min, q1, median, q3 and max';
+
+  @override
+  String viewChartBadBoxes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count boxes have', one: '1 box has');
+    return '$_temp0 no numbers to read; skipped';
+  }
+
+  @override
+  String viewChartBoxOrder(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count boxes have', one: '1 box has');
+    return '$_temp0 its five numbers out of order; sorted';
+  }
+
+  @override
+  String viewChartBoxValueLimit(int limit) {
+    return 'Reading at most $limit values per box';
+  }
+
+  @override
+  String get viewChartExpectedCandles => 'Expected an array of candles, each with t, o, h, l and c';
+
+  @override
+  String viewChartBadCandles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count candles lack',
+      one: '1 candle lacks',
+    );
+    return '$_temp0 a finite open, high, low and close; skipped';
+  }
+
+  @override
+  String viewChartCandleRange(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles have', one: '1 candle has');
+    return '$_temp0 a high or low inside its open and close; widened';
+  }
+
+  @override
+  String viewChartLastCandles(int limit) {
+    return 'Drawing only the latest $limit';
+  }
+
+  @override
+  String get viewChartOutliersName => 'Outliers';
+
+  @override
+  String get viewChartCountName => 'Values';
+
+  @override
+  String get viewChartQuartiles => 'Quartiles';
+
+  @override
+  String get viewChartWhiskers => 'Whiskers';
+
+  @override
+  String viewChartLongTasks(int count, int years) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tasks are longer than $years years; drawn as $years years',
+      one: '1 task is longer than $years years; drawn as $years years',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get viewFullOpen => 'View full screen';
+
+  @override
+  String get viewFullReset => 'Reset view';
+
+  @override
+  String get viewFullPlotHint => 'Pinch to zoom · drag to pan · double-tap to reset';
+
+  @override
+  String get viewFullChartHint => 'Pinch to zoom · swipe sideways';
+
+  @override
+  String get viewFullChart => 'Chart';
+
+  @override
+  String get viewFullPlot => 'Plot';
+
+  @override
+  String get viewFullTable => 'Table';
+
+  @override
+  String get viewCardShareImage => 'Share image';
+
+  @override
+  String get viewCardCopyText => 'Copy text';
+
+  @override
+  String get viewCardCopyData => 'Copy data';
+
+  @override
+  String viewTimerAlarmText(String length) {
+    return '$length done';
+  }
+
+  @override
+  String viewTimerAlarmHours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count hours', one: '1 hour');
+    return '$_temp0';
+  }
+
+  @override
+  String viewTimerAlarmMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count minutes', one: '1 minute');
+    return '$_temp0';
+  }
+
+  @override
+  String viewTimerAlarmSeconds(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count seconds', one: '1 second');
+    return '$_temp0';
+  }
+
+  @override
+  String get viewTimerAlarmChannel => 'Timers';
+
+  @override
+  String get viewTimerAlarmOff =>
+      'Notifications are off, so a timer can\'t tell you it\'s done while DSH Go is in the background';
+
+  @override
+  String get viewTimerAlarmSettings => 'Turn on';
+
+  @override
+  String get viewUiTimerStart => 'Start';
+
+  @override
+  String get viewUiTimerPause => 'Pause';
+
+  @override
+  String get viewUiTimerResume => 'Resume';
+
+  @override
+  String get viewUiTimerReset => 'Reset';
+
+  @override
+  String get viewUiTimerPaused => 'Paused';
+
+  @override
+  String get viewUiTimerDone => 'Time\'s up';
+
+  @override
+  String viewUiTimerDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'days', one: 'day');
+    return '$_temp0';
+  }
+
+  @override
+  String get viewUiTimerLeftTitle => 'Countdown';
+
+  @override
+  String get viewUiTimerSinceTitle => 'Since';
+
+  @override
+  String viewUiTimerLeft(int days, String rest) {
+    String _temp0 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days days', one: '1 day');
+    return '$_temp0 $rest left';
+  }
+
+  @override
+  String viewUiTimerSince(int days, String rest) {
+    String _temp0 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days days', one: '1 day');
+    return '$_temp0 $rest ago';
+  }
+
+  @override
+  String get viewUiTimerUntil => 'A countdown needs a time it can read (such as 2026-12-31T00:00:00+08:00)';
+
+  @override
+  String get viewUiTimerSeconds => 'A timer runs from 1 second to 1 day';
+
+  @override
+  String viewUiSummaryTimer(String value) {
+    return 'Timer: $value';
+  }
+
+  @override
+  String viewUiChecklistFirst(int limit) {
+    return 'Showing the first $limit items';
+  }
+
+  @override
+  String viewUiChecklistProgress(int done, int total) {
+    return '$done/$total';
+  }
+
+  @override
+  String get viewUiChecklistAllDone => 'All done';
+
+  @override
+  String get viewUiChecklistClear => 'Clear ticks';
+
+  @override
+  String viewUiSummaryChecklist(String value) {
+    return 'Checklist: $value';
+  }
+
+  @override
+  String viewUiSummaryApp(String value) {
+    return '[Mini app] $value';
+  }
+
+  @override
   String get visitCalendarTitle => 'Days you came by';
 
   @override
@@ -31452,6 +34035,38 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get talkHeatPastYear => 'Conversations this past year';
+
+  @override
+  String talkHeatTurnsUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'turns', one: 'turn');
+    return '$_temp0';
+  }
+
+  @override
+  String get talkHeatLess => 'Less';
+
+  @override
+  String get talkHeatMore => 'More';
+
+  @override
+  String talkHeatBest(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Most in a day: $count turns',
+      one: 'Most in a day: 1 turn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get talkHeatEmpty => 'Have a chat and today\'s square lights up';
+
+  @override
+  String get talkHeatFilling => 'Reading back earlier chats…';
+
+  @override
   String get voiceSettingsTitle => 'Voice';
 
   @override
@@ -31472,6 +34087,27 @@ class L10nEn extends L10n {
 
   @override
   String get voiceModeEngineHint => 'Recognizes speech with the engine’s voice model';
+
+  @override
+  String get voiceRemoteHint =>
+      'Send recordings to the current remote host for recognition by its model or cloud service';
+
+  @override
+  String get voiceRemoteNotReady =>
+      'Speech recognition isn’t ready on this host. Check voice settings or choose another method.';
+
+  @override
+  String get voiceRemoteUnavailable => 'Speech recognition isn’t supported or enabled on this host';
+
+  @override
+  String get voiceRemoteFooter =>
+      'Downloading a model or changing the host’s default service won’t change the recognition method above.';
+
+  @override
+  String get voiceRemoteCloud => 'Cloud service';
+
+  @override
+  String get voiceRemoteUse => 'Set default';
 
   @override
   String get voiceFallbackStarted => 'Switched to the voice model. Please speak again.';
@@ -31999,6 +34635,9 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get webTargetTabMissing => 'Couldn’t find this tab. Its plugin may be off.';
+
+  @override
   String get workshopTitle => 'Workshop';
 
   @override
@@ -32023,7 +34662,49 @@ class L10nEn extends L10n {
   String get workshopKindCompanion => 'Companions';
 
   @override
-  String get workshopSearchHint => 'Search by name or author';
+  String get workshopKindTheme => 'Themes';
+
+  @override
+  String get workshopSearchHint => 'Search works, authors, or tags';
+
+  @override
+  String get workshopCategoryAll => 'All categories';
+
+  @override
+  String get workshopCategoryAi => 'AI';
+
+  @override
+  String get workshopCategoryGame => 'Games';
+
+  @override
+  String get workshopCategoryAnimal => 'Animals';
+
+  @override
+  String get workshopCategoryAnime => 'Anime';
+
+  @override
+  String get workshopCategoryDsh => 'DSH';
+
+  @override
+  String get workshopCategoryFandom => 'Fandom';
+
+  @override
+  String get workshopCategoryMinimal => 'Minimal';
+
+  @override
+  String get workshopCategoryGlass => 'Glass';
+
+  @override
+  String get workshopCategoryRetro => 'Retro';
+
+  @override
+  String get workshopCategoryOriginal => 'Original';
+
+  @override
+  String get workshopCategoryOther => 'Other';
+
+  @override
+  String get workshopResetFilters => 'Reset filters';
 
   @override
   String get workshopGet => 'Get';
@@ -32046,7 +34727,7 @@ class L10nEn extends L10n {
   String get workshopNoMatchTitle => 'No matches';
 
   @override
-  String get workshopNoMatchMessage => 'Try another name or author.';
+  String get workshopNoMatchMessage => 'Try another keyword or reset your filters.';
 
   @override
   String get workshopUnavailableTitle => 'The Workshop can\'t be opened right now';
@@ -32073,6 +34754,9 @@ class L10nEn extends L10n {
 
   @override
   String get workshopStatLicense => 'License';
+
+  @override
+  String get workshopStatUpdated => 'Updated';
 
   @override
   String get workshopAbout => 'About';
@@ -32127,6 +34811,45 @@ class L10nEn extends L10n {
 
   @override
   String get workshopInstallDoneCompanion => 'Installed! Meet her in the Companion Room.';
+
+  @override
+  String get workshopInstallDoneTheme => 'Installed! Switch to it under Appearance.';
+
+  @override
+  String get workshopThemePreviewAction => 'Preview theme';
+
+  @override
+  String get workshopThemePreviewTitle => 'Theme preview';
+
+  @override
+  String get workshopThemePreviewLoading => 'Preparing preview…';
+
+  @override
+  String get workshopThemePreviewTabChat => 'Chat';
+
+  @override
+  String get workshopThemePreviewTabNew => 'New chat';
+
+  @override
+  String get workshopThemePreviewLight => 'Light';
+
+  @override
+  String get workshopThemePreviewDark => 'Dark';
+
+  @override
+  String get workshopThemePreviewApplyApp => 'Try across the app';
+
+  @override
+  String get workshopThemePreviewApplyHint => 'In-memory preview only — exiting restores your current theme.';
+
+  @override
+  String get workshopThemePreviewStop => 'Exit preview';
+
+  @override
+  String get workshopThemePreviewInstall => 'Install now';
+
+  @override
+  String get workshopThemePreviewActiveBanner => 'Previewing across the app — closes cleanly on exit';
 
   @override
   String get workshopInstallDoneRefreshIssue =>
@@ -32482,10 +35205,28 @@ class L10nEn extends L10n {
   String get workshopInstalledDismissFailure => 'Got it';
 
   @override
+  String get workshopInstalledShareSetup => 'Share my setup';
+
+  @override
+  String get workshopInstalledShareSetupHint => 'Share installed Workshop items and plugins as one code';
+
+  @override
   String get workshopMinePublish => 'Submit';
 
   @override
   String get workshopMinePublishHint => 'Shows up in Discover once approved';
+
+  @override
+  String get workshopMineCreatorStats => 'Creator stats';
+
+  @override
+  String get workshopMineCreatorWorks => 'Approved works';
+
+  @override
+  String get workshopMineCreatorDownloads => 'Total installs';
+
+  @override
+  String get workshopMineCreatorLikes => 'Total likes';
 
   @override
   String get workshopMineSignInTitle => 'Submissions belong to a GitHub account';
@@ -32793,10 +35534,19 @@ class L10nEn extends L10n {
   String get workshopPublishSectionAbout => 'About (optional)';
 
   @override
+  String get workshopPublishCategory => 'Category';
+
+  @override
+  String get workshopPublishCategoryHelper => 'Optional — helps people browse by category';
+
+  @override
   String get workshopPublishTags => 'Tags';
 
   @override
   String get workshopPublishTagsHelper => 'Separate with commas, up to 8';
+
+  @override
+  String get workshopPublishRecommendedTags => 'Suggested tags';
 
   @override
   String get workshopPublishNext => 'Next';
@@ -32824,6 +35574,9 @@ class L10nEn extends L10n {
 
   @override
   String get workshopPublishBadDescription => 'Up to 512 characters';
+
+  @override
+  String get workshopPublishBadCategory => 'Choose a valid category';
 
   @override
   String get workshopPublishBadTags => 'Up to 8 tags of 32 characters each, with no repeats';

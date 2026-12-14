@@ -39,7 +39,7 @@ try {
   await writeFile(main, '[]\n'); await writeFile(patchPath, JSON.stringify(rows));
   ctx = await boot('dsh', main, rows, async context => context.provide('profileContext', {
     dir, home, installAnchor: join(prefix, 'node_modules/@deepseek-ai/dsh/package.json'), patchPath,
-    overlays: [], startedBundles: [], telemetryDisabledEnv: '1', packageManager: { command: 'pnpm', env: {} },
+    overlayPaths: [], startedBundles: [], telemetryDisabledEnv: '1', packageManager: { command: 'pnpm', env: {} },
   }));
   const beforeManifest = await readFile(join(dir, 'package.json'), 'utf8');
   holding = withFileLock(join(dir, 'package.json'), async () => { acquired.resolve(); await release.promise; });
@@ -60,7 +60,7 @@ try {
     // Event-loop turn, not a deadline advance: lets native timer cancellation destroy hooks run.
     await immediate();
     assert.equal(await readFile(join(dir, 'package.json'), 'utf8'), beforeManifest);
-    assert.equal(await readFile(join(dir, 'package.json.lock'), 'utf8'), `${process.pid}\n`);
+    assert.equal((await readFile(join(dir, 'package.json.lock'), 'utf8')).split('\n')[0], `${process.pid}`);
     const facts = { scenario, ownerDisposed: true, pendingSettled: settled,
       nativeRetryHasRef: timer.hasRef(), nativeRetryDestroyed: destroyed,
       nativeRetryInActiveResources: process.getActiveResourcesInfo().includes('Timeout') };

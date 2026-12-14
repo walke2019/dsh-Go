@@ -1,5 +1,4 @@
-// 插件清单 (page-design.md §1 C, list page, read-only): every Loader entry
-// of the active host with its state, grouped by the bundle that brings it,
+// 插件清单 (list page, read-only): every Loader entry of the active host with its state, grouped by the bundle that brings it,
 // and — when an agent-preset roster is composed — each preset's own
 // composition. Mirrors `dsh-client-ui-settings-plugin-inventory` over
 // `pluginInventory/list`; switches stay on the 插件 page.
@@ -17,6 +16,7 @@ import '../../state/plugins_state.dart' show installedPluginsProvider;
 import '../../state/voice_scribe_settings.dart';
 import '../common/app_sheet.dart';
 import '../common/capsule_chip.dart';
+import '../common/edge_fade.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
 import '../common/row_marks.dart';
@@ -163,20 +163,22 @@ class _PluginInventoryPageState extends ConsumerState<PluginInventoryPage> {
             SliverToBoxAdapter(
               child: SizedBox(
                 height: 44,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  children: [
-                    for (final p in presets)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: CapsuleChoiceChip(
-                          label: presetLabel(p),
-                          selected: p.id == preset?.id,
-                          onSelected: () => setState(() => _preset = p.id),
+                child: HorizontalEdgeFade(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    children: [
+                      for (final p in presets)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: CapsuleChoiceChip(
+                            label: presetLabel(p),
+                            selected: p.id == preset?.id,
+                            onSelected: () => setState(() => _preset = p.id),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -382,8 +384,7 @@ class InventorySheet extends ConsumerWidget {
     final pluginForm = hasPluginConfig(config, item.rowId);
     final configurable =
         (curatedNamespaces.contains(item.rowId) && (config?.entries.containsKey(item.rowId) ?? false)) || pluginForm;
-    // A plugin's form on a bridge R7 Host opens under the name it is listed
-    // by elsewhere; otherwise as before.
+    // Use bundle-based title when the Host supplies ownership metadata.
     final formTitle = pluginForm && pluginConfigNamedByBundle(config, item.rowId)
         ? pluginConfigTitle(
             item.rowId,

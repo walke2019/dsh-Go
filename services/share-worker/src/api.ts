@@ -1,4 +1,4 @@
-// The link API (docs/design/share-links.md). The server only ever sees ciphertext.
+// The link API (docs/design/sharing.md). The server only ever sees ciphertext.
 
 import type { Env } from './env';
 import { expiresAt, newId, objectKey, parseTtl, tierOfId, tierOfTtl } from './ids';
@@ -17,6 +17,13 @@ const API_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'no-referrer',
   'X-Robots-Tag': 'noindex',
 };
+
+/** A coarse class for a runtime failure that is safe to log; never the exception text. */
+export function failureCategory(cause: unknown): 'overloaded' | 'transient' | 'remote' | 'runtime' {
+  const failure = cause as { overloaded?: unknown; retryable?: unknown; remote?: unknown } | null;
+  return failure?.overloaded === true ? 'overloaded'
+    : failure?.retryable === true ? 'transient' : failure?.remote === true ? 'remote' : 'runtime';
+}
 
 export function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return jsonText(status, JSON.stringify(body), extra);

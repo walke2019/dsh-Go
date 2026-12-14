@@ -11,8 +11,9 @@ const prefix = process.env.DSH_TEST_PREFIX ?? process.env.DSH_PREFIX;
 if (!prefix) throw new Error('Set DSH_TEST_PREFIX or DSH_PREFIX to the pinned patched runtime');
 const require = createRequire(join(resolve(prefix), 'package.json'));
 const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
-const [{ Context }, { WebServer }, { TypertGatewayService }, { REMOTE_STREAM_MUX_PATH }] = await Promise.all([
+const [{ Context }, { WebServer }, { TypertGatewayService }, { REMOTE_STREAM_MUX_PATH }, { Peer }] = await Promise.all([
   load('cordis'), load('dsh-host-webserver'), load('dsh-api-gateway'), load('dsh-api-gateway/stream-protocol'),
+  load('dsh-client-connection'),
 ]);
 const { default: WebSocket } = await import(pathToFileURL(require.resolve('ws')));
 
@@ -24,14 +25,15 @@ async function until(predicate, message) {
   }
 }
 
-async function fixture(t) {
-  const ctx = new Context(), clients = [], peers = new Set(), timers = new Set();
+async function fixture(t, { heartbeatIntervalMs = 2000 } = {}) {
+  const ctx = new Context(), clients = [], peers = new Set(), timers = new Map();
   let fired = 0, disposed = false;
   t.mock.timers.enable({ apis: ['setInterval'] });
   const set = globalThis.setInterval, clear = globalThis.clearInterval;
   t.mock.method(globalThis, 'setInterval', (callback, ms, ...args) => {
-    const timer = set(() => { if (ms === 2000) fired++; callback(...args); }, ms);
-    if (ms === 2000) timers.add(timer);
+    const tracked = ms === 2000 || ms === 60000;
+    const timer = set(() => { if (tracked) fired++; callback(...args); }, ms);
+    if (tracked) timers.set(timer, ms);
     return timer;
   });
   t.mock.method(globalThis, 'clearInterval', timer => { timers.delete(timer); return clear(timer); });
@@ -47,24 +49,33 @@ async function fixture(t) {
   });
   ctx.provide('typert', {});
   ctx.provide('remoteAccess', {});
-  const connection = {
-    requestRejection() {},
-    rpc: { intercept() { return () => {}; } },
-    admitConnection() {
-      const peer = new Context();
-      peers.add(peer);
-      return { peer: { ctx: peer }, async release() { await peer.fiber.dispose(); peers.delete(peer); } };
-    },
-  };
-  ctx.provide('connection', connection);
+  ctx.provide('connection', { rpc: { intercept() { return () => {}; } } });
+  ctx.on('webserver/authorize', request => {
+    assert.equal(request.transport, 'upgrade');
+    assert.equal(request.url.pathname, REMOTE_STREAM_MUX_PATH);
+    const peer = new Peer(ctx, { principal: { kind: 'owner' } });
+    peers.add(peer);
+    peer.signal.addEventListener('abort', () => peers.delete(peer), { once: true });
+    request.socket.once('close', () => { void peer.dispose(); });
+    return { kind: 'allow', peer };
+  });
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0, compression: 'none' }).await();
-  const gateway = ctx.plugin(TypertGatewayService, { websocketHeartbeatIntervalMs: 2000,
-    streamInboxBytes: 262144, websocketCompression: 'none' });
+  const gatewayConfig = { streamInboxBytes: 262144, websocketCompression: 'none' };
+  if (heartbeatIntervalMs !== null) gatewayConfig.websocketHeartbeatIntervalMs = heartbeatIntervalMs;
+  const gateway = ctx.plugin(TypertGatewayService, gatewayConfig);
   await gateway.await();
   return {
     ctx, dispose, retireGateway: () => gateway.dispose(), tick: ms => t.mock.timers.tick(ms),
-    setConnection: available => ctx.set('connection', available ? connection : undefined),
-    fired: () => fired, timers: () => timers.size, peers: () => peers.size,
+    pauseUpgrade() {
+      const arrived = Promise.withResolvers(), resume = Promise.withResolvers();
+      ctx.on('webserver/upgrade', async (_req, _socket, _head, _peer, next) => {
+        arrived.resolve();
+        await resume.promise;
+        await next();
+      });
+      return { arrived: arrived.promise, resume: resume.resolve };
+    },
+    fired: () => fired, timers: () => timers.size, timerIntervals: () => [...timers.values()], peers: () => peers.size,
     async open(options = {}) {
       const socket = new WebSocket(ctx.webServer.getOrigin().replace('http:', 'ws:') + REMOTE_STREAM_MUX_PATH, options);
       const client = { socket, pings: 0, closed: false };
@@ -157,19 +168,68 @@ test('gateway disposal closes live sockets and cancels its heartbeat', async t =
 
 test('a captured upgrade resumed after gateway disposal cannot restart heartbeat', async t => {
   const f = await fixture(t);
-  // Public Cordis service availability leaves WebServer's real guard waiting.
-  f.setConnection(false);
-  const arrived = once(f.ctx.webServer.server, 'upgrade');
+  // The public waterfall delays dispatch after WebServer captures the real route.
+  const upgrade = f.pauseUpgrade();
   const pending = f.open();
   pending.catch(() => {});
-  await arrived;
+  await upgrade.arrived;
+  assert.equal(f.peers(), 1, 'the upgrade passed public authorization before being paused');
   await f.retireGateway();
   assert.equal(f.ctx.webServer.upgrades.has(REMOTE_STREAM_MUX_PATH), false);
-  f.setConnection(true);
-  // The retired Cordis route context rejects late dispatch; WebServer closes the carrier.
-  await assert.rejects(pending, { code: 'ECONNRESET' });
+  upgrade.resume();
+  // A retired route may close the carrier or let the closed ws acceptor answer 503.
+  await assert.rejects(pending, error => error.code === 'ECONNRESET'
+    || error.message === 'Unexpected server response: 503');
   await until(() => f.peers() === 0, 'late upgrade peer was not released');
   f.tick(60000);
   assert.equal(f.fired(), 0);
   assert.equal(f.timers(), 0);
+});
+
+test('default gateway config relaxes heartbeat to 60s for direct loopback clients and stops on close', async t => {
+  const f = await fixture(t, { heartbeatIntervalMs: null }), client = await f.open();
+  assert.deepEqual(f.timerIntervals(), [60000]);
+  f.tick(59999);
+  assert.equal(f.fired(), 0);
+  assert.equal(client.pings, 0);
+  f.tick(1);
+  await until(() => client.pings === 1, 'loopback client did not receive 60s ping');
+  assert.equal(f.fired(), 1);
+  await f.close(client);
+  await until(() => f.peers() === 0, 'loopback peer did not retire');
+  assert.equal(f.timers(), 0);
+  f.tick(120000);
+  assert.equal(f.fired(), 1);
+});
+
+test('default gateway config upgrades to 2s heartbeat while a forwarded client is connected and relaxes back to 60s', async t => {
+  const f = await fixture(t, { heartbeatIntervalMs: null });
+  const local = await f.open();
+  assert.deepEqual(f.timerIntervals(), [60000]);
+  const forwarded = await f.open({ headers: { 'x-forwarded-for': '203.0.113.7' } });
+  assert.deepEqual(f.timerIntervals(), [2000]);
+  f.tick(2000);
+  await until(() => local.pings === 1 && forwarded.pings === 1, 'mixed clients missed 2s ping');
+  await f.close(forwarded);
+  await until(() => f.peers() === 1, 'forwarded peer did not retire');
+  assert.deepEqual(f.timerIntervals(), [60000]);
+  const before = f.fired();
+  f.tick(59999);
+  assert.equal(f.fired() - before, 0);
+  f.tick(1);
+  await until(() => local.pings === 2, 'remaining loopback client lost 60s heartbeat');
+  await f.close(local);
+  await until(() => f.peers() === 0, 'remaining loopback peer did not retire');
+  assert.equal(f.timers(), 0);
+});
+
+test('gateway disposal with multiple live sockets never restarts heartbeat mid-teardown', async t => {
+  const f = await fixture(t, { heartbeatIntervalMs: null });
+  const first = await f.open(), second = await f.open();
+  assert.deepEqual(f.timerIntervals(), [60000]);
+  await f.retireGateway();
+  await until(() => first.closed && second.closed && f.peers() === 0, 'sockets survived disposal');
+  assert.equal(f.timers(), 0);
+  f.tick(120000);
+  assert.equal(f.fired(), 0);
 });

@@ -7,7 +7,7 @@
 //                            attested for the requested fishId
 //   GET  /api/island/stats   public count of claimed islands (no PII)
 
-import { json } from './api';
+import { failureCategory, json } from './api';
 import type { Env } from './env';
 import { burstAllowed, clientKey, hashKey } from './limits';
 import { GITHUB_REPO } from './routes';
@@ -329,10 +329,44 @@ export class WhaleIslandRegistry {
     return Response.json(answer);
   }
 
+  private lookup(githubIds: number[]): Response {
+    this.ensureSchema();
+    const sql = this.state.storage.sql;
+    const unique = [...new Set(githubIds)];
+    const islands: Record<string, number> = {};
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const slice = unique.slice(offset, offset + 500);
+      const rows = sql
+        .exec<{ github_id: number; serial_no: number }>(
+          'SELECT github_id, serial_no FROM islands WHERE github_id IN (SELECT value FROM json_each(?))',
+          JSON.stringify(slice),
+        )
+        .toArray();
+      for (const row of rows) islands[String(row.github_id)] = row.serial_no;
+    }
+    return Response.json({ islands, totalClaimed: this.totalClaimed() });
+  }
+
   async fetch(request: Request): Promise<Response> {
     const pathname = new URL(request.url).pathname;
     if (request.method === 'GET' && pathname === '/stats') {
       return this.stats();
+    }
+    if (request.method === 'POST' && pathname === '/lookup') {
+      let body: { githubIds?: unknown };
+      try {
+        body = (await request.json()) as { githubIds?: unknown };
+      } catch {
+        return Response.json({ error: 'bad_request' }, { status: 400 });
+      }
+      if (
+        !Array.isArray(body?.githubIds) ||
+        body.githubIds.length > 2000 ||
+        !body.githubIds.every((id) => typeof id === 'number' && Number.isSafeInteger(id) && id >= 1)
+      ) {
+        return Response.json({ error: 'bad_request' }, { status: 400 });
+      }
+      return this.lookup(body.githubIds as number[]);
     }
     if (request.method === 'POST' && pathname === '/claim') {
       let body: { githubId?: unknown; handle?: unknown };
@@ -409,6 +443,7 @@ export async function claimWhaleIsland(
   const ns = env.WHALE_ISLAND_REGISTRY;
   if (!ns) return json(503, { error: 'registry_unavailable' });
 
+  let stage = 'fetch';
   try {
     const stub = ns.get(ns.idFromName(REGISTRY_OBJECT_NAME));
     const res = await stub.fetch('https://whale-island-registry/claim', {
@@ -416,20 +451,23 @@ export async function claimWhaleIsland(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ githubId: verified.githubId, handle: verified.handle }),
     });
+    stage = 'decode';
     const payload = await res.json<RegistryClaim>();
     if (!res.ok) return json(res.status, payload);
     if (typeof fishId !== 'string') return json(res.status, payload);
     const claim: WhaleIslandClaimResponse = { ...payload, fishId };
     if (env.ISLAND_ATTEST_KEY) {
+      stage = 'import';
       const key = await importAttestKey(env.ISLAND_ATTEST_KEY, false);
       const message = `dsh.island.v2\n${claim.serialNo}\n${claim.githubId}\n${claim.dnaHash}\n${fishId}`;
+      stage = 'sign';
       const signature = await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(message));
       claim.workerSignature = btoa(String.fromCharCode(...new Uint8Array(signature)))
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
     return json(res.status, claim);
   } catch (e) {
-    console.error('whale-island registry failed', e instanceof Error ? e.name : 'error');
+    console.error('whale-island claim failed', e instanceof Error ? e.name : 'error', { stage, category: failureCategory(e) });
     return json(503, { error: 'registry_unavailable' });
   }
 }

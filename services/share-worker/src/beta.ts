@@ -13,7 +13,7 @@
 // Without BETA_SECRET everything here is 404 (apart from that redirect).
 
 import type { Env } from './env';
-import { readCapped } from './api';
+import { failureCategory, readCapped } from './api';
 import { channelAuthorized, grantActive, linkAuthorized, lookupKey, signLink } from './beta-auth';
 import { guard } from './beta-guard';
 import { PAGE_SCRIPT, asLang, lockPage, pageResponse, pickLang, releaseCard } from './download-page';
@@ -108,10 +108,17 @@ export async function latestBuild(env: Env, ctx: Ctx, now = Date.now()): Promise
   const owner = entry;
   const task = (async () => {
     let build: Build | null = null;
+    let stage = 'read';
     try {
       const object = await env.BUCKET.get(BETA_MANIFEST);
-      if (object) build = toBuild(JSON.parse(await object.text()) as Manifest);
-    } catch {
+      if (object) {
+        stage = 'body';
+        const text = await object.text();
+        stage = 'decode';
+        build = toBuild(JSON.parse(text) as Manifest);
+      }
+    } catch (cause) {
+      console.error('release manifest failed', { stage, category: failureCategory(cause) });
       build = null;
     }
     // Preserve the existing 30s memo, including a missing/unreadable release.
@@ -171,6 +178,8 @@ async function unlock(request: Request, env: Env, ctx: Ctx): Promise<Response> {
 
   const body = await readBody(request);
   const grant = await lookupKey(env, body.key ?? null);
+  // An unreadable grant still denies access, but is not a wrong-key attempt.
+  if (grant === undefined) return json(403, { error: 'invalid_key' });
   if (!grantActive(grant)) {
     // Five wrong keys, then ten minutes of nothing (src/beta-guard.ts).
     const counted = await guard(env, ip, 'fail');
@@ -211,7 +220,7 @@ export async function beta(request: Request, env: Env, ctx: Ctx): Promise<Respon
   if (method !== 'GET' && method !== 'HEAD') return plain(405, 'Method not allowed', { Allow: 'GET, HEAD' });
 
   if (path === '/beta') return pageResponse(request, lockPage(pickLang(request), inAppBrowser(request)));
-  if (path === '/beta/') return new Response(null, { status: 301, headers: { ...COMMON, Location: '/beta', 'Cache-Control': 'no-store' } });
+  if (path === '/beta/') return new Response(null, { status: 301, headers: { ...COMMON, Location: `/beta${url.search}`, 'Cache-Control': 'no-store' } });
   if (path === '/beta/beta.js') {
     return new Response(method === 'HEAD' ? null : PAGE_SCRIPT, {
       headers: { ...COMMON, 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' },

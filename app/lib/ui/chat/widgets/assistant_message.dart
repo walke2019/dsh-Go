@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../performance/refresh_rate.dart';
 import '../../../speech/read_aloud.dart';
 import '../../speech/speech_ui.dart';
 import '../../common/expand_reveal.dart';
@@ -58,6 +59,8 @@ class AssistantMessage extends StatefulWidget {
     this.regenerating = false,
     this.onQuote,
     this.footnote,
+    this.onTap,
+    this.stamp,
   });
 
   final AssistantChatItem item;
@@ -82,6 +85,14 @@ class AssistantMessage extends StatefulWidget {
 
   /// 回合脚注(这一轮在这条回复处结束),挂在操作行右端。
   final Widget? footnote;
+
+  /// A tap on the text (not on a link, a block's button, an image); the list
+  /// opens [stamp].
+  final VoidCallback? onTap;
+
+  /// The line under the text that a tap opens (when it was answered, by which
+  /// model), above the actions.
+  final Widget? stamp;
 
   @override
   State<AssistantMessage> createState() => _AssistantMessageState();
@@ -223,11 +234,13 @@ class _AssistantMessageState extends State<AssistantMessage> {
               text: text,
               onQuote: widget.onQuote,
               onMore: () => _menu(text),
+              onTap: widget.onTap,
               live: streaming,
               child: _textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
             ),
           ),
         if (item.interrupted) const _InterruptedMark(),
+        ?widget.stamp,
         // 一轮结束时和输入条上的胶囊同一节奏展开:胶囊收回多少,这里长出
         // 多少,回答不会先被顶上去再落回来。打开对话时已结束的轮直接展开。
         ExpandReveal(
@@ -522,6 +535,7 @@ class _StallDotState extends State<_StallDot> with SingleTickerProviderStateMixi
   ).animate(CurvedAnimation(parent: _breath, curve: Curves.easeInOut));
   Timer? _wait;
   bool _shown = false;
+  final _passive = PassiveMotionHandle();
 
   @override
   void initState() {
@@ -530,12 +544,18 @@ class _StallDotState extends State<_StallDot> with SingleTickerProviderStateMixi
   }
 
   void _syncBreath() {
-    if (!_shown) return;
+    final tickersEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_shown) {
+      _passive.setActive(false);
+      return;
+    }
     if (AppMotion.reduced(context)) {
       _breath.stop();
       _breath.value = 1;
-    } else if (!_breath.isAnimating) {
-      unawaited(_breath.repeat(reverse: true));
+      _passive.setActive(false);
+    } else {
+      if (!_breath.isAnimating) unawaited(_breath.repeat(reverse: true));
+      _passive.setActive(tickersEnabled);
     }
   }
 
@@ -559,6 +579,7 @@ class _StallDotState extends State<_StallDot> with SingleTickerProviderStateMixi
     super.didUpdateWidget(old);
     if (old.text == widget.text) return;
     _breath.stop();
+    _passive.setActive(false);
     if (_shown) setState(() => _shown = false);
     _arm();
   }
@@ -566,6 +587,7 @@ class _StallDotState extends State<_StallDot> with SingleTickerProviderStateMixi
   @override
   void dispose() {
     _wait?.cancel();
+    _passive.dispose();
     _breath.dispose();
     super.dispose();
   }

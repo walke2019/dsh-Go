@@ -37,6 +37,7 @@ import '../common/bleed.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
 import '../common/ui_trace.dart';
+import '../features/feature_format.dart' show formatWhen;
 import '../pets/pet_perch.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -46,6 +47,7 @@ import 'chat_rows_cache.dart';
 import 'media/media_paths.dart';
 import 'composer_toast.dart';
 import 'dsh_ui/dsh_ui.dart';
+import 'model_sheet.dart' show shortModelName;
 import 'render/markdown_image.dart';
 import 'trajectory_sheet.dart';
 import 'turn_summary.dart' show forgetToolSummaries;
@@ -56,6 +58,7 @@ import 'widgets/attachments.dart';
 import 'widgets/background_task_notice.dart';
 import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
+import 'widgets/message_stamp.dart';
 import 'widgets/notice_row.dart';
 import 'widgets/question_card.dart';
 import 'widgets/stream_motion.dart';
@@ -65,8 +68,10 @@ import 'widgets/turn_footnote.dart';
 import 'widgets/turn_process.dart';
 import 'widgets/user_bubble.dart';
 
+part 'chat_list_landing.dart';
+
 /// Sends [text] with [images] in conversation [sessionId] (a fork just made).
-typedef ResendPrompt = Future<void> Function(String sessionId, String text, List<DraftAttachment> images);
+typedef ResendPrompt = Future<void> Function(String sessionId, String text, List<DraftAttachment> images, {bool send});
 
 /// 消息列表:最新在底部,流式时跟随,用户上翻后不打扰。
 ///
@@ -140,8 +145,8 @@ class ChatList extends ConsumerStatefulWidget {
 
   /// 「重新回答」: called once the fork that ends just before the last prompt
   /// is open and selected, with that prompt's text and images; the screen
-  /// sends them there (and puts them back into the composer if that fails).
-  /// Null leaves the action out.
+  /// sends them there (and puts them back into the composer if that fails,
+  /// or straight away when [send] is false). Null leaves the action out.
   final ResendPrompt? onResend;
 
   /// 「引用」 on a reply (all of it, or a passage picked in 「选择文字」); the
@@ -160,11 +165,18 @@ class ChatList extends ConsumerStatefulWidget {
   ConsumerState<ChatList> createState() => _ChatListState();
 }
 
-class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderStateMixin {
+class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMixin, _Landing {
+  /// A failed turn is being run again (see [_noticeAction]).
+  bool _rerunning = false;
+
+  @override
   late final _scroll = _TopBoundedScrollController(_leadingBoundary, _prependCorrection);
+  @override
   final _centerKey = GlobalKey();
+  @override
   final _beforeKey = GlobalKey();
   final _historyKey = GlobalKey();
+  @override
   double _anchorPixels = 0;
 
   // A centered viewport clamps its leading extent to <= 0. With a short
@@ -352,8 +364,10 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   String? _snapPaddingKey;
 
   // 行派生缓存:输入不变就不重算。
+  @override
   List<ChatRow> _rows = const [];
   final _rowCache = ChatRowsCache();
+  @override
   Map<String, int> _index = const {};
   Object? _rowsInputs;
   Set<String> _autoAnswered = const {};
@@ -451,6 +465,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _showJump.dispose();
     _hasNew.dispose();
     _newCount.dispose();
+    _disposeLanding();
     super.dispose();
   }
 
@@ -567,6 +582,22 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _showJump.value = false;
     _follow();
   }
+
+  @override
+  void _leaveBottom() {
+    _stopGlide();
+    _pinned = false;
+    _goingUp = false;
+    _followWaiting = false;
+  }
+
+  @override
+  void _startAt(int index) => setState(() {
+    // Null: no row before the center, everything after it.
+    _splitKey = index == 0 ? null : _rows[index - 1].key;
+    _splitChosen = true;
+    _historySliver = null;
+  });
 
   void _reportScrolledUnder(ScrollMetrics m) {
     final target = widget.scrolledUnder;
@@ -988,6 +1019,11 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   void _locateOpeningVersion(ChatState s, ChatReveal reveal) {
     if (s.loading || _readingVersionHistory) return;
     final key = _openingVersionKey(reveal);
+    if (key != null && reveal.toTurn) {
+      _openingVersion = null;
+      _afterFrame(() => unawaited(_landOn(key)));
+      return;
+    }
     if (key != null) {
       if (_splitKey != key) _historySliver = null;
       _splitChosen = true;
@@ -1074,6 +1110,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     return null;
   }
 
+  @override
   int get _split {
     final key = _splitKey;
     if (key == null) return 0;
@@ -1203,8 +1240,15 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       if (_pinned) _follow();
     });
     // Back in the app to read a result (a finished phone task): the newest line.
+    // A turn picked in this conversation's trajectory: found (loading older
+    // pages if it must) on the next build, then landed on.
     ref.listen(chatRevealProvider, (_, reveal) {
-      if (reveal?.sessionId == widget.sessionId && reveal?.promptSeq == null) jumpToBottom();
+      if (reveal == null || reveal.sessionId != widget.sessionId) return;
+      if (reveal.promptSeq == null) return jumpToBottom();
+      if (reveal.toTurn && reveal.host == ref.read(activeHostProvider)) {
+        setState(() => _openingVersion = reveal);
+        _afterFrame(() => ref.read(chatRevealProvider.notifier).consumeVersion(reveal));
+      }
     });
     return MarkdownImageScope(
       sessionId: widget.sessionId,
@@ -1231,65 +1275,67 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
           return Stack(
             children: [
-              Listener(
-                onPointerDown: (_) {
-                  _fingers++;
-                  _openingVersion = null;
-                  // The list stops where it is, under the finger.
-                  if (_gliding) {
-                    _stopGlide();
-                    _followWaiting = true;
-                  }
-                  _held = true;
-                },
-                onPointerUp: (_) => _onFingerUp(),
-                onPointerCancel: (_) => _onFingerUp(),
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: _onMetrics,
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScroll,
-                    child: CustomScrollView(
-                      controller: _scroll,
-                      physics: _physics,
-                      // Material's stretch indicator moves the painted first
-                      // row even while clamping physics holds its pixels.
-                      scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-                      center: _centerKey,
-                      anchor: anchor,
-                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
-                      slivers: [
-                        SliverToBoxAdapter(child: SizedBox(height: widget.topInset + AppSpace.sm)),
-                        SliverToBoxAdapter(
-                          key: _historyKey,
-                          child: _HistoryHeader(
-                            loading: s.loadingOlder || (s.loading && rows.isEmpty),
-                            hasMore: s.hasMoreHistory,
+              _veiled(
+                Listener(
+                  onPointerDown: (_) {
+                    _fingers++;
+                    _openingVersion = null;
+                    // The list stops where it is, under the finger.
+                    if (_gliding) {
+                      _stopGlide();
+                      _followWaiting = true;
+                    }
+                    _held = true;
+                  },
+                  onPointerUp: (_) => _onFingerUp(),
+                  onPointerCancel: (_) => _onFingerUp(),
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: _onMetrics,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: CustomScrollView(
+                        controller: _scroll,
+                        physics: _physics,
+                        // Material's stretch indicator moves the painted first
+                        // row even while clamping physics holds its pixels.
+                        scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+                        center: _centerKey,
+                        anchor: anchor,
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+                        slivers: [
+                          SliverToBoxAdapter(child: SizedBox(height: widget.topInset + AppSpace.sm)),
+                          SliverToBoxAdapter(
+                            key: _historyKey,
+                            child: _HistoryHeader(
+                              loading: s.loadingOlder || (s.loading && rows.isEmpty),
+                              hasMore: s.hasMoreHistory,
+                            ),
                           ),
-                        ),
-                        _historySliver ??= SliverList(
-                          key: _beforeKey,
-                          delegate: SliverChildBuilderDelegate(
-                            (context, i) => _buildRow(split - 1 - i),
-                            childCount: split,
-                            findChildIndexCallback: (key) {
-                              final i = key is ValueKey<String> ? _index[key.value] : null;
-                              return i == null || i >= split ? null : split - 1 - i;
-                            },
+                          _historySliver ??= SliverList(
+                            key: _beforeKey,
+                            delegate: SliverChildBuilderDelegate(
+                              (context, i) => _buildRow(split - 1 - i),
+                              childCount: split,
+                              findChildIndexCallback: (key) {
+                                final i = key is ValueKey<String> ? _index[key.value] : null;
+                                return i == null || i >= split ? null : split - 1 - i;
+                              },
+                            ),
                           ),
-                        ),
-                        SliverList(
-                          key: _centerKey,
-                          delegate: _ForwardRowDelegate(
-                            (context, i) => _buildRow(split + i, forward: (context: context, slot: i)),
-                            childCount: rows.length - split,
-                            findChildIndexCallback: (key) {
-                              final i = key is ValueKey<String> ? _index[key.value] : null;
-                              return i == null || i < split ? null : i - split;
-                            },
+                          SliverList(
+                            key: _centerKey,
+                            delegate: _ForwardRowDelegate(
+                              (context, i) => _buildRow(split + i, forward: (context: context, slot: i)),
+                              childCount: rows.length - split,
+                              findChildIndexCallback: (key) {
+                                final i = key is ValueKey<String> ? _index[key.value] : null;
+                                return i == null || i < split ? null : i - split;
+                              },
+                            ),
                           ),
-                        ),
-                        SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
-                      ],
+                          SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1527,6 +1573,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final prompt = branchable && widget.onResend != null
         ? regenerablePrompt(ref.read(chatProvider(widget.sessionId)), item)
         : null;
+    final stamp = _Landing._replyStamp(item);
     final message = AssistantMessage(
       item: item,
       showActions: showActions,
@@ -1536,6 +1583,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       regenerating: _regeneratingId == item.id,
       onQuote: widget.onQuote == null ? null : _quote,
       footnote: footnote == null ? null : _footnote(footnote),
+      onTap: stamp == null ? null : () => _toggleStamp(item.key),
+      stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),
     );
     // Always in a scope, so a reply that grows a visual block keeps its
     // State; only replies that carry one pay for working out whether it can
@@ -1544,7 +1593,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     return DshUiScope(
       sessionId: widget.sessionId,
       messageId: item.id,
-      state: !item.text.contains('dsh-ui') && !item.text.contains('{')
+      state: !item.text.contains('dsh-ui') && !item.text.contains('dsh-app') && !item.text.contains('{')
           ? DshUiState.expired
           : dshUiStateFor(
               items: s.items,
@@ -1630,6 +1679,12 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       if (outcome == null || !current()) return;
       await _recordVersion(host, prompt, outcome);
       if (!current()) return;
+      // Prompts the fork may have inherited would go out with this one.
+      if (outcome.queueStateUnknown) {
+        _openFork(outcome, messenger, appL10n.chatRegenerateQueueUnknown);
+        unawaited(resend(outcome.sessionId, withoutAppNotes(prompt.text), images, send: false));
+        return;
+      }
       _openFork(outcome, messenger, appL10n.chatRegeneratedInNewChat);
       unawaited(resend(outcome.sessionId, prompt.text, images));
     } finally {
@@ -1681,7 +1736,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     unawaited(ref.read(sessionsProvider.notifier).refresh());
     current.select(outcome.sessionId);
     final left = outcome.leftQueued;
-    final text = left == 0 ? message : appL10n.chatForkQueuedLeft(message, left);
+    final text = outcome.queueStateUnknown || left == 0 ? message : appL10n.chatForkQueuedLeft(message, left);
     void back() => current.select(source);
     if (widget.onToast case final toast?) {
       toast(text, actionLabel: appL10n.chatReturnToOriginal, onAction: back);
@@ -1731,6 +1786,24 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       return widget.onSwitchModel == null ? null : (label: appL10n.chatSwitchModel, onPressed: _switchModel);
     }
     if (s.pending.isNotEmpty) return null;
+    // DSH 0.3 主机能把它点名的这一轮原地再跑一次,不多发一条消息。
+    if (s.conversationContinuation == notice.seq) {
+      final chat = ref.read(chatProvider(widget.sessionId).notifier);
+      final retry = notice.kind == 'error';
+      // The label turns to say it is on its way; the Host's next frame takes
+      // the notice's button away once the turn runs again.
+      return (
+        label: _rerunning
+            ? (retry ? appL10n.chatRetrying : appL10n.chatContinuing)
+            : (retry ? appL10n.commonRetry : appL10n.commonContinue),
+        onPressed: () async {
+          if (_rerunning) return;
+          setState(() => _rerunning = true);
+          await chat.continueFailedTurn();
+          if (mounted) setState(() => _rerunning = false);
+        },
+      );
+    }
     final turn = s.turns.where((turn) => turn.endSeq == notice.seq).firstOrNull;
     if (turn == null) return null;
     UserChatItem? prompt;
@@ -1804,7 +1877,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     });
   }
 
-  Widget _userBubble(UserChatItem item) {
+  Widget _userBubble(String key, UserChatItem item) {
     final bubble = UserBubble(
       text: withoutAppNotes(item.text),
       attachments: item.images.isEmpty && item.files.isEmpty
@@ -1812,6 +1885,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
           : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: item.files),
       onEdit: widget.onEditPrompt == null ? null : () => _editPrompt(item),
       onQuote: widget.onQuote == null ? null : _quote,
+      onTap: () => _toggleStamp(key),
+      stamp: MessageStampLine(id: key, open: _stamp, label: () => formatWhen(item.time), end: true),
     );
     if (!_hasVersions) return bubble;
     return Column(
@@ -1825,8 +1900,14 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
   Widget _rowContent(ChatRow row) {
     return switch (row) {
-      UserRow(:final item) when dshUiReplyChip(item.text) != null => DshUiReplyChip(label: dshUiReplyChip(item.text)!),
-      UserRow(:final item) => _userBubble(item),
+      UserRow(:final item, :final key) => LandingGlow(
+        id: key,
+        glow: _glow,
+        child: switch (dshUiReplyChip(item.text)) {
+          final chip? => DshUiReplyChip(label: chip),
+          null => _userBubble(key, item),
+        },
+      ),
       PendingRow(:final prompt) => _pendingBubble(prompt),
       AssistantRow(:final item, :final showActions, :final footnote) => _reply(item, showActions, footnote),
       TurnFootnoteRow(:final trace) => Bleed(

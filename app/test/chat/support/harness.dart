@@ -288,6 +288,12 @@ class FakeSessions extends SessionsController {
   final String created;
   var creates = 0;
 
+  /// The preset each create asked for (null: the Host's default).
+  final createdPresets = <String?>[];
+
+  /// Holds each create until completed.
+  Completer<void>? gate;
+
   /// What the session list says.
   var listed = const <SessionSummary>[];
 
@@ -295,8 +301,14 @@ class FakeSessions extends SessionsController {
   Future<List<SessionSummary>> build() async => listed;
 
   @override
-  Future<String> create({bool autoApprove = true}) async {
+  Future<String> create({
+    bool autoApprove = true,
+    String? agentPreset,
+    void Function(String?, String)? onPresetFallback,
+  }) async {
     creates++;
+    createdPresets.add(agentPreset);
+    await gate?.future;
     return created;
   }
 
@@ -416,7 +428,7 @@ class ChatHarness {
   final controllers = <String, FakeChatController>{};
   final balanceRequests = <String>[];
 
-  /// How many times the model catalog was read (`session/modelCatalog`).
+  /// How many times the model catalog was read (`models/catalog`).
   var catalogReads = 0;
 
   /// While set, a catalog read waits for it (the Host still listing models).

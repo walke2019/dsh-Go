@@ -12,6 +12,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../feel/feel.dart';
 import '../notify/chat_alerts.dart';
 import '../performance/performance_state.dart';
 import '../state/chat_state.dart';
@@ -21,6 +22,7 @@ import '../state/notify_state.dart' show FlagController, appForegroundProvider, 
 import '../state/run_activity.dart';
 import '../state/run_pulse.dart';
 import '../state/session_attention_state.dart';
+import '../state/slim_mode_state.dart';
 import 'overlay_channel.dart' show petOverlayChannelProvider;
 import 'pet_mood.dart';
 import 'pet_overlay_actions.dart';
@@ -132,10 +134,12 @@ class UserPetsController extends AsyncNotifier<List<PetPack>> {
 
 final userPetsProvider = AsyncNotifierProvider<UserPetsController, List<PetPack>>(UserPetsController.new);
 
-/// The chosen pack; null for none (or while it loads, or when it is broken).
+/// The chosen pack; null for none (or while it loads, or when it is broken,
+/// or put away by 精简模式).
 final currentPetPackProvider = Provider<PetPack?>((ref) {
-  final id = ref.watch(petPrefsProvider.select((p) => p.packId));
-  if (id == noPetId) return null;
+  if (!ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.pets)))) return null;
+  final (loaded, id) = ref.watch(petPrefsProvider.select((p) => (p.loaded, p.packId)));
+  if (!loaded || id == noPetId) return null;
   return ref.watch(petPackProvider(id)).value;
 });
 
@@ -580,7 +584,18 @@ final petSignalsProvider = Provider<PetSignals>((ref) {
   );
 });
 
-final petTimingsProvider = Provider<PetTimings>((ref) => PetTimings.of(ref.watch(currentPetPackProvider)));
+final petTimingsProvider = Provider<PetTimings>((ref) {
+  final timings = PetTimings.of(ref.watch(currentPetPackProvider));
+  return ref.watch(appForegroundProvider) ? timings : timings.away();
+});
+
+/// The app's 声音与触感 choices, for the floating pet's result bubble.
+final petFeelProvider = Provider<FeelPrefs>((ref) {
+  void changed() => ref.invalidateSelf();
+  Feel.prefs.addListener(changed);
+  ref.onDispose(() => Feel.prefs.removeListener(changed));
+  return Feel.prefs.value;
+});
 
 // ── The mood ─────────────────────────────────────────────────────────────────
 
@@ -681,6 +696,9 @@ final petScopedStateProvider = Provider.family<PetState, PetScope>((ref, scope) 
     reduceMotion: ref.watch(performanceDefaultsProvider.select((p) => p.reduceMotion)),
     canStop: signals.runs.any((r) => PetTarget(r.host, r.root) == petTarget(global, signals) && r.host == activeHost),
     hosts: ref.watch(petHostChoicesProvider),
+    fade: prefs.fade,
+    alertSound: ref.watch(petFeelProvider.select((f) => f.sounds)),
+    alertHaptics: ref.watch(petFeelProvider.select((f) => f.haptics)),
   );
 });
 

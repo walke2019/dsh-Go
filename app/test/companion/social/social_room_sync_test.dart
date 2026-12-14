@@ -198,6 +198,43 @@ void main() {
     expect([afterOpening - beforeOpening, afterDisabling - afterOpening, inboxGets - afterDisabling], [1, 0, 0]);
   });
 
+  for (final closeOnResume in [false, true]) {
+    testWidgets('the shared ocean count ${closeOnResume ? 'stays closed' : 'refreshes'} after porch resume', (
+      tester,
+    ) async {
+      TestWidgetsFlutterBinding.ensureInitialized().handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final methods = <String>[];
+      final paths = <String>[];
+      final httpClient = MockClient((request) async {
+        paths.add(request.url.path);
+        methods.add(request.method);
+        return http.Response('{"online":2,"today":${methods.length},"at":1}', 200);
+      });
+      final controller = _CountingController();
+      final container = _roomContainer(controller, httpClient);
+      final room = container.listen(companionSocialProvider, (_, _) {});
+      final porch = container.listen(oceanPulseProvider, (_, _) {});
+      try {
+        await tester.pump(Duration.zero);
+        expect(methods, ['POST']);
+        porch.pause();
+        await tester.pump(Duration.zero);
+        porch.resume();
+        if (closeOnResume) porch.close();
+        await tester.pump(Duration.zero);
+        expect(tester.takeException(), isNull);
+        expect(methods, closeOnResume ? ['POST'] : ['POST', 'GET']);
+        expect(paths, everyElement('/api/ocean/v1/pulse'));
+        if (!closeOnResume) expect(container.read(oceanPulseProvider).value?.today, 2);
+      } finally {
+        if (!closeOnResume) porch.close();
+        room.close();
+        container.dispose();
+        httpClient.close();
+      }
+    });
+  }
+
   testWidgets('the porch keeps its mail tick across a sharing change and stops it on disposal', (tester) async {
     final controller = _CountingController();
     final httpClient = MockClient((_) async => http.Response('{"online":2,"today":3,"at":1}', 200));
@@ -218,14 +255,38 @@ void main() {
 
       porch.pause();
       await tester.pump(Duration.zero);
+      // While offstage/paused, the 180s mail timer stays stopped.
+      await tester.pump(const Duration(seconds: 360));
+      final whilePaused = controller.syncs;
       porch.resume();
       await tester.pump(Duration.zero);
       final afterResume = controller.syncs;
+
+      // While backgrounded, the 180s mail timer stays stopped and resumes on foreground.
+      for (final phase in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(phase);
+      }
+      await tester.pump(const Duration(seconds: 360));
+      final whileBackgrounded = controller.syncs;
+      for (final phase in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(phase);
+      }
+      await tester.pump(Duration.zero);
+      final afterForeground = controller.syncs;
+
       porch.close();
       await tester.pump(Duration.zero);
       await tester.pump(const Duration(seconds: 180));
-      expect([afterOpening, afterDisabling, beforeTick, onTick, afterResume, controller.syncs], [1, 1, 1, 2, 3, 3]);
+      expect(
+        [afterOpening, afterDisabling, beforeTick, onTick, whilePaused, afterResume, whileBackgrounded, afterForeground, controller.syncs],
+        [1, 1, 1, 2, 2, 3, 3, 4, 4],
+      );
     } finally {
+      if (tester.binding.lifecycleState != AppLifecycleState.resumed) {
+        for (final phase in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+          tester.binding.handleAppLifecycleStateChanged(phase);
+        }
+      }
       room.close();
       container.dispose();
       httpClient.close();

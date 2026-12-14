@@ -1,6 +1,5 @@
-// First run on this phone sets up while the runtime unpacks
-// (docs/design/onboarding-parallel-setup.md). Shared here: the one way an
-// unpack starts, where it stands in first-run terms, the time-left estimate,
+// First run on this phone sets up while the runtime unpacks. Shared here: the
+// one way an unpack starts, where it stands in first-run terms, the time-left estimate,
 // and the quiet capsule + status sheet that keep it in view on the pages that
 // run beside it.
 
@@ -10,6 +9,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
@@ -163,6 +163,11 @@ String? installMetaLine(L10n l10n, RuntimeProgressEvent? progress, Duration? eta
   return line.isEmpty ? null : line;
 }
 
+/// The unpack finished in view: what the hand feels and the ear hears as the
+/// check lands. Once, though more than one place may show it landing (the
+/// capsule and its status sheet a moment apart).
+void feelSetupReady() => Feel.finished(once: #setupReady);
+
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
 /// The percentage inside a progress halo: display figures that roll as it
@@ -185,13 +190,96 @@ class SetupPercent extends StatelessWidget {
         textBaseline: TextBaseline.alphabetic,
         children: [
           SlidingNumber(
-            (value * 100).floor(),
+            // 0.29 × 100 is 28.999…: that is 29.
+            (value * 100 + 1e-6).floor(),
             style: AppType.display(size: size, color: theme.colorScheme.onSurface),
           ),
           const SizedBox(width: 2),
           Text('%', style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ],
       ),
+    );
+  }
+}
+
+/// The middle of a setup halo: the percentage as the ring draws it ([value],
+/// from [ProgressHalo.builder]); once [done] and the ring is full it stays at
+/// 100 for [hold], while its digits land, then gives way to [check], felt and
+/// heard ([feelSetupReady]). Already done when it comes up: the check at once,
+/// quietly; under reduced motion: the check at once.
+class SetupFigure extends StatefulWidget {
+  const SetupFigure({super.key, required this.value, required this.done, required this.check, this.size = 40});
+
+  final double value;
+  final bool done;
+  final Widget check;
+
+  /// The figures' size ([SetupPercent.size]).
+  final double size;
+
+  static const hold = Duration(milliseconds: 400);
+
+  @override
+  State<SetupFigure> createState() => _SetupFigureState();
+}
+
+class _SetupFigureState extends State<SetupFigure> {
+  late bool _landed = widget.done;
+  Timer? _hold;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settle();
+  }
+
+  @override
+  void didUpdateWidget(SetupFigure oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _settle();
+  }
+
+  void _settle() {
+    if (!widget.done) {
+      _hold?.cancel();
+      _hold = null;
+      _landed = false;
+      return;
+    }
+    if (_landed || widget.value < 1) return;
+    // Reduced motion, even mid-hold: the check now, no timer left behind.
+    if (AppMotion.reduced(context)) {
+      _hold?.cancel();
+      _hold = null;
+      _landed = true;
+      feelSetupReady();
+      return;
+    }
+    _hold ??= Timer(SetupFigure.hold, () {
+      if (!mounted) return;
+      setState(() => _landed = true);
+      feelSetupReady();
+    });
+  }
+
+  @override
+  void dispose() {
+    _hold?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: AppMotion.of(context, AppMotion.emphasized),
+      switchInCurve: AppMotion.enter,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(animation), child: child),
+      ),
+      child: _landed
+          ? KeyedSubtree(key: const ValueKey('check'), child: widget.check)
+          : SetupPercent(key: const ValueKey('pct'), value: widget.value, size: widget.size),
     );
   }
 }
@@ -313,7 +401,7 @@ class _RingPainter extends CustomPainter {
 /// ```
 ///   ( ◌ 准备运行环境 )     asked for, no progress yet
 ///   ( ◔ 运行环境 42% )     unpacking: the ring as far round as the unpack
-///   ( ✓ 运行环境已就绪 )    done: stays [readyHold], then fades
+///   ( ✓ 运行环境已就绪 )    done: felt and heard, stays [readyHold], then fades
 ///   ( ! 安装未完成 )        failed: stays, in the danger colour
 /// ```
 ///
@@ -350,6 +438,7 @@ class _SetupProgressCapsuleState extends ConsumerState<SetupProgressCapsule> {
   void _onRuntime(SetupRuntime? prev, SetupRuntime next) {
     if (next == SetupRuntime.ready && prev != null && prev != SetupRuntime.ready) {
       setState(() => _celebrating = true);
+      feelSetupReady();
       _hold?.cancel();
       _hold = Timer(SetupProgressCapsule.readyHold, () {
         if (mounted) setState(() => _celebrating = false);
@@ -378,25 +467,25 @@ class _SetupProgressCapsuleState extends ConsumerState<SetupProgressCapsule> {
 
     final (Widget mark, String label, String semantics, Color color) = switch (runtime) {
       SetupRuntime.ready => (
-        Icon(AppIcons.completed, size: markSize, color: scheme.primary),
+        Icon(AppIcons.completed, key: const ValueKey('ready'), size: markSize, color: scheme.primary),
         l10n.setupCapsuleReady,
         l10n.setupCapsuleReady,
         scheme.primary,
       ),
       SetupRuntime.failed => (
-        Icon(AppIcons.error, size: markSize, color: colors.danger),
+        Icon(AppIcons.error, key: const ValueKey('failed'), size: markSize, color: colors.danger),
         l10n.setupCapsuleFailed,
         l10n.setupCapsuleFailed,
         colors.danger,
       ),
       _ when runtime == SetupRuntime.unpacking && percent != null => (
-        SetupRing(value: progress!.fraction, size: markSize),
+        SetupRing(key: const ValueKey('ring'), value: progress!.fraction, size: markSize),
         l10n.setupCapsuleProgress(percent),
         l10n.setupCapsuleProgressSemantics(percent),
         scheme.onSurfaceVariant,
       ),
       _ => (
-        SetupRing(size: markSize),
+        SetupRing(key: const ValueKey('ring'), size: markSize),
         l10n.setupCapsulePreparing,
         l10n.setupCapsulePreparing,
         scheme.onSurfaceVariant,
@@ -413,7 +502,21 @@ class _SetupProgressCapsuleState extends ConsumerState<SetupProgressCapsule> {
         key: const ValueKey('setup-capsule-content'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox.square(key: const ValueKey('setup-capsule-mark'), dimension: markSize, child: Center(child: mark)),
+          SizedBox.square(
+            key: const ValueKey('setup-capsule-mark'),
+            dimension: markSize,
+            // The ring gives way to the check (or the mark of a failure) as the
+            // figure in the middle of a halo does: faded and grown in, not swapped.
+            child: AnimatedSwitcher(
+              duration: AppMotion.of(context, AppMotion.emphasized),
+              switchInCurve: AppMotion.enter,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(scale: Tween(begin: 0.6, end: 1.0).animate(animation), child: child),
+              ),
+              child: mark,
+            ),
+          ),
           const SizedBox(width: SetupProgressCapsule.gap),
           Flexible(
             child: AnimatedSwitcher(
@@ -499,17 +602,22 @@ class _SetupStatusSheet extends ConsumerWidget {
                 size: 112,
                 strokeWidth: 4,
                 color: failed ? colors.danger : null,
-                child: AnimatedSwitcher(
+                builder: (context, shown, _) => AnimatedSwitcher(
                   duration: AppMotion.of(context, AppMotion.emphasized),
                   child: switch (runtime) {
-                    SetupRuntime.ready => Icon(AppIcons.done, key: const ValueKey('done'), size: 36, color: scheme.primary),
                     SetupRuntime.failed => Icon(
                       AppIcons.attention,
                       key: const ValueKey('failed'),
                       size: 34,
                       color: colors.danger,
                     ),
-                    _ when fraction != null => SetupPercent(key: const ValueKey('pct'), value: fraction, size: 30),
+                    _ when ready || fraction != null => SetupFigure(
+                      key: const ValueKey('figure'),
+                      value: shown,
+                      done: ready,
+                      size: 30,
+                      check: Icon(AppIcons.done, size: 36, color: scheme.primary),
+                    ),
                     _ => const SizedBox.shrink(key: ValueKey('waiting')),
                   },
                 ),

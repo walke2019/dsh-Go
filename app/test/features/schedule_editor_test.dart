@@ -55,7 +55,11 @@ class _Sessions extends SessionsController {
   Future<List<SessionSummary>> build() async => [_session('s1', '修复登录按钮重复提交'), _session('s2', '每天的构建检查')];
 
   @override
-  Future<String> create({bool autoApprove = true}) async {
+  Future<String> create({
+    bool autoApprove = true,
+    String? agentPreset,
+    void Function(String?, String)? onPresetFallback,
+  }) async {
     creates++;
     return 'new-1';
   }
@@ -360,6 +364,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final request = carrier.argsOf('schedule/edit').single['request']! as Map<String, Object?>;
+      expect(request['expectedUpdatedAt'], _rrule['updatedAt']);
       expect(request['patch'], {'title': '周报提醒'}, reason: 'the rule is not sent back');
     });
 

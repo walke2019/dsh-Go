@@ -1,4 +1,4 @@
-// dsh-go share landing page (docs/design/share-codes.md). Reads the share
+// dsh-go share landing page (docs/design/sharing.md). Reads the share
 // code from the URL fragment — which browsers never send to the server —
 // decodes it here, shows what it holds and hands it to the app as a
 // dshgo:// link. Nothing is uploaded; only a Gist link fetches its Gist.
@@ -59,9 +59,14 @@
       "openApp": "用 dsh-go 打开",
       "download": "下载 dsh-go",
       "plugins": "插件",
+      "workshop": "创意工坊",
+      "workshopPet": "像素宠物",
+      "workshopCompanion": "伙伴",
+      "workshopTheme": "主题包",
       "presets": "预设",
       "skills": "技能",
       "pluginCount": "{n} 个插件",
+      "workshopCount": "{n} 个工坊作品",
       "settingCount": "{n} 项设置",
       "presetCount": "{n} 个预设",
       "skillCount": "{n} 个技能",
@@ -115,11 +120,19 @@
       "openApp": "Open in dsh-go",
       "download": "Download dsh-go",
       "plugins": "Plugins",
+      "workshop": "Workshop",
+      "workshopPet": "Pet",
+      "workshopCompanion": "Companion",
+      "workshopTheme": "Theme",
       "presets": "Presets",
       "skills": "Skills",
       "pluginCount": {
         "one": "{n} plugin",
         "other": "{n} plugins"
+      },
+      "workshopCount": {
+        "one": "{n} workshop item",
+        "other": "{n} workshop items"
       },
       "settingCount": {
         "one": "{n} setting",
@@ -159,7 +172,7 @@
   var FORMAT_VERSION = 1;
   var MAX_BODY = 1024 * 1024;
 
-  var LABELS = {
+  var LABELS = Object.assign(Object.create(null), {
     'agent-default-model': tr('defaultModel'),
     'agent-preset-registry': tr('defaultPreset'),
     'agent-loop': tr('agent'),
@@ -179,7 +192,7 @@
     'ui-theme': tr('webAppearance'),
     'ui-chat': tr('webChat'),
     'ui-conversation': tr('webInput')
-  };
+  });
 
   function $(id) { return document.getElementById(id); }
 
@@ -270,7 +283,8 @@
     if (typeof v !== 'string') return null;
     var t = v.replace(/\s+/g, ' ').trim();
     if (!t) return null;
-    return t.length <= max ? t : t.slice(0, max - 1) + '…';
+    var chars = Array.from(t);
+    return chars.length <= max ? t : chars.slice(0, max - 1).join('') + '…';
   }
 
   function sourceText(p) {
@@ -338,11 +352,13 @@
     var title = str(body.name, 40) || tr('profile');
     text($('title'), title);
     var plugins = Array.isArray(body.plugins) ? body.plugins : [];
+    var workshop = Array.isArray(body.workshop) ? body.workshop : [];
     var settings = body.settings && typeof body.settings === 'object' ? Object.keys(body.settings) : [];
     var presets = Array.isArray(body.presets) ? body.presets : [];
     var skills = Array.isArray(body.skills) ? body.skills : [];
     var parts = [];
     if (plugins.length) parts.push(tr('pluginCount', {n: plugins.length}));
+    if (workshop.length) parts.push(tr('workshopCount', {n: workshop.length}));
     if (settings.length) parts.push(tr('settingCount', {n: settings.length}));
     if (presets.length) parts.push(tr('presetCount', {n: presets.length}));
     if (skills.length) parts.push(tr('skillCount', {n: skills.length}));
@@ -350,6 +366,17 @@
     text($('sub'), parts.join(' · '));
     addGroup(tr('plugins'), plugins.slice(0, 64).map(function (p) {
       return [str(p.title, 80) || str(p.name, 214) || tr('plugin'), p.source === 'official' ? tr('official') : (str(p.version, 64) || gitRef(p.spec))];
+    }));
+    addGroup(tr('workshop'), workshop.slice(0, 64).filter(function (w) {
+      return w && typeof w === 'object';
+    }).map(function (w) {
+      var kindLabel = w.kind === 'pet' ? tr('workshopPet')
+        : w.kind === 'companion' ? tr('workshopCompanion')
+        : w.kind === 'theme' ? tr('workshopTheme')
+        : (str(w.kind, 24) || tr('workshop'));
+      var label = str(w.title, 80) || str(w.id, 64) || tr('workshop');
+      var author = str(w.author, 64);
+      return [label, author ? kindLabel + ' · ' + author : kindLabel];
     }));
     addGroup(tr('settings'), settings.slice(0, 64).map(function (ns) {
       var values = body.settings[ns];
@@ -409,7 +436,13 @@
     if (appLink) { openBtn.href = appLink; openBtn.hidden = false; }
     if (typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent || '')) note(tr('wechatHint'));
 
-    if (typeof DecompressionStream === 'undefined' || !window.crypto || !crypto.subtle) {
+    var canReadCode = typeof DecompressionStream !== 'undefined' && window.crypto && crypto.subtle;
+    if (canReadCode) {
+      // Older browsers expose the API but only support gzip and deflate.
+      try { new DecompressionStream('deflate-raw'); }
+      catch (_) { canReadCode = false; }
+    }
+    if (!canReadCode) {
       // Can't read it here; the app can.
       text($('title'), tr('shareTitle'));
       text($('sub'), tr('viewInApp'));
@@ -417,7 +450,7 @@
       return;
     }
     try {
-      if (!code) code = await fetchGistCode(gist, sum);
+      if (!code) code = await fetchGistCode(gist, sum).catch(function () { throw new Error('gist'); });
       var body = await decode(code);
       if (!appLink) {
         openBtn.href = APP_SCHEME + '://share/' + body.kind + '?p=' + code;

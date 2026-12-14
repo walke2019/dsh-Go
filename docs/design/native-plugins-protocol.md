@@ -1,6 +1,6 @@
 # 原生插件协议 v1（冻结稿）
 
-> 2026-10-25 冻结。规格依据：`docs/design/native-plugins.md`（总设计，下称「总设计」）§3、§7.1；`docs/design/plugin-seams.md`（接缝规格）§5.2、§9。
+> 2026-10-25 冻结。接缝与座位规划见 [plugin-seams.md](plugin-seams.md)，对外开发指南见 `docs/plugins/`。
 > 实现：`runtime/bridge/dsh-go-bridge/`（宿主侧桥接）。机器可读：`sdk/plugin-kit/schema/{manifest,contributions,stream,invoke}.schema.json`。
 > 视图本身（组件树）不在本文：见 `docs/design/native-plugins-views.md` 与 `sdk/plugin-kit/schema/view.schema.json`。本文只规定视图怎么送达、多大、怎么更新。
 > 改协议：在提交说明里写一行「NA protocol v1 change: …」。v1 内只允许**加可选字段**；删字段、改含义、收紧上限一律算 v2。
@@ -101,7 +101,7 @@ App                                   dsh-go-bridge（宿主）                 
 
 ### 1.2.1 较新的 surface 与位置
 
-v1 内新增，规则和取舍见 [plugin-platform.md](plugin-platform.md) §2、§3。
+v1 内新增，稳定性与插槽规则见 [../plugins/stability.md](../plugins/stability.md) 与 [../plugins/slots.md](../plugins/slots.md)。
 
 | surface | 原生位置 | 条目字段 | 每插件上限 | 文字上限 |
 |---|---|---|---|---|
@@ -540,7 +540,7 @@ handler 在 3 秒内返回 `{ pending, result }`（§2.2），桥接立即回：
 | `minApp` 高于 App | `state: "needs-app"`，App 可提示「需要更新 App」 |
 | 未知 surface / 组件 / 效果 / 字段 / 流消息类型 | 忽略（问题列表里记一条），其余照常 |
 | v1 内演进 | 只加可选字段、新 surface、新效果、新组件；老 App 忽略。App 通过 `caps.surfaces` / `caps.components` 告诉插件自己认识什么 |
-| 桥接比 App 旧（第二期 SSH 主机） | App 看 `bridge` 版本号决定是否用新字段；路由 404 = 没装桥接，原生插件全部不显示。延后效果看 `welcome.conn` 是否存在 |
+| 桥接比 App 旧 | App 看 `bridge` 版本号决定是否用新字段；`contributions` 路由明确缺失时不显示原生贡献；含糊的 404 会查询 `capabilities`，不能把已声明 `native-ui` 的主机资源错误当成没装桥。延后效果看 `welcome.conn` 是否存在 |
 | 不兼容变更 | 升 `v` 到 2，新旧并存：桥接同时服务 App 请求的最高共同版本 |
 | 工具卡（`meta["dsh-go/view"]`） | 写进对话记录，只增不删字段，App 永久兼容老格式 |
 
@@ -657,7 +657,7 @@ App → 桥接：`micro.sub { sub, pkg, id, scope? }`、`micro.unsub { sub }`；
 | 跟着声音走 | 一个会话里有声音时，声音结束（播完、被停、开口打断）后 App 自动停掉聆听（等用户说完）并关掉字幕 |
 | 回声 | App 用系统的通话录音通道和回声消除（有的话），朗读时提高开口门槛、忽略开头 0.4 秒。外放声音很大、设备没有回声消除时仍可能把朗读声当成开口（朗读会自己停下）；小声说话也可能听不出 |
 | 字幕 | 一行纯文字，App 的字体和颜色，没有链接、没有输入；文字只是文字 |
-| 主机 | 本机引擎可用；SSH 主机等桥接能装上之后同样可用（路由一致）；中转主机没有 `/dsh-go/*`，这些能力不可用 |
+| 主机 | 本机引擎可用；SSH 主机需已安装兼容桥，且相应 HTTP / WebSocket 路由经隧道可达；中转主机没有 `/dsh-go/*`，这些能力不可用 |
 
 ### 11.7 上限
 

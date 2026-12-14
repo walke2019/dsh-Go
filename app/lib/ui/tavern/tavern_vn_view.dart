@@ -1,4 +1,4 @@
-// 视觉小说 layout (docs/design/roleplay-ui.md §4): the character's picture on
+// 视觉小说 layout (docs/design/roleplay.md): the character's picture on
 // the stage, one paragraph at a time in a glass box at the bottom; tap the box
 // for the next one, typed out at 酒馆设置's speed (a tap while it types shows
 // it whole). 自动 turns the pages on their own; 跳过 goes to the newest. A card
@@ -12,6 +12,7 @@ import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../tavern/tavern_components.dart' show tavernComponentTagsOut;
 import '../../tavern/tavern_markers.dart';
@@ -712,7 +713,7 @@ class _TavernVisualNovelViewState extends State<TavernVisualNovelView> with Sing
             key: const ValueKey('tavern-vn-box'),
             behavior: HitTestBehavior.opaque,
             onTap: _tap,
-            onLongPress: page == null ? null : () => widget.onMenu(page.message),
+            onLongPress: page == null ? null : feelPress(() => widget.onMenu(page.message)),
             onHorizontalDragEnd: (d) {
               final v = d.primaryVelocity ?? 0;
               if (v > 200) _previous();

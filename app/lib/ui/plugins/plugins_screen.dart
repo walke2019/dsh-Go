@@ -5,12 +5,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../plugins/native/native_state.dart';
 import '../../runtime/runtime_state.dart';
 import '../../share_code/guest_fs.dart';
 import '../../state/android_features.dart';
 import '../../state/hosts_state.dart';
+import '../../state/market_stats.dart';
 import '../../state/plugins/local_plugin_archive.dart';
 import '../../state/plugins_state.dart';
 import '../common/app_dialog.dart';
@@ -28,7 +30,7 @@ import 'plugin_actions.dart';
 enum PluginsTab { installed, market }
 
 /// 插件: what is installed on the active host (switch, remove) and the
-/// market (dshfind's format-1 index) to install from.
+/// market (DSH Go's official market and community format-1 indexes) to install from.
 ///
 /// Installs go to the host picked in the host switcher, into the `web`
 /// profile its `dsh web` runs with. Over the relay only switching works;
@@ -82,15 +84,25 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _refreshing = true);
     try {
-      // Installed entries use this catalogue for update and withdrawal notices.
-      ref.invalidate(officialMarketProvider);
       if (_tab == PluginsTab.installed) {
+        // Installed entries use the official catalog for update and withdrawal notices.
+        ref.invalidate(officialMarketProvider);
         rereadNativeContributions(ref);
         await ref.read(installedPluginsProvider.notifier).refresh();
       } else {
-        ref.invalidate(marketCatalogProvider);
-        // The official sections show their own failure; a pull reports dshfind's.
-        await ref.read(marketCatalogProvider.future);
+        final view = ref.read(marketBrowseProvider).view;
+        ref.invalidate(officialMarketProvider);
+        ref.invalidate(marketStatsProvider);
+        if (view == MarketView.official) {
+          // Only refresh the active official view; don't fetch or block on
+          // multi-megabyte community mirrors while browsing DSH Go Market.
+          await ref.read(officialMarketProvider.future);
+        } else {
+          // Refresh the active community source and let official overlays
+          // refresh asynchronously via marketAllProvider without blocking here.
+          ref.invalidate(marketCatalogProvider);
+          await ref.read(marketCatalogProvider.future);
+        }
       }
     } on Object catch (error) {
       final text = error is MarketFetchException ? error.message : describePluginError(error).message;
@@ -194,7 +206,7 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
     return ScrollConfiguration(
       behavior: scroll.copyWith(physics: AlwaysScrollableScrollPhysics(parent: scroll.getScrollPhysics(context))),
       child: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: feelRefresh(_refresh),
         edgeOffset: MediaQuery.paddingOf(context).top + 56,
         child: _page(context, l10n, host),
       ),

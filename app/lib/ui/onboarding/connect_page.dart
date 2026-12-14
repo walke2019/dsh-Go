@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/account_state.dart';
@@ -145,6 +146,8 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   void _onSignedIn() {
     if (_succeeded) return;
     setState(() => _succeeded = true);
+    // The ring fills and turns into the check: signed in.
+    Feel.finished();
     // Signed in counts as "connected": don't bring this step back on the next launch.
     unawaited(ref.read(onboardingPrefsProvider.notifier).setKeySkipped(true));
     _doneTimer = Timer(const Duration(milliseconds: 1400), () {
@@ -339,7 +342,7 @@ class _AwaitRuntime extends ConsumerWidget {
             value: progress?.fraction,
             size: 148,
             strokeWidth: 4,
-            child: progress == null ? null : SetupPercent(value: progress.fraction, size: 34),
+            builder: progress == null ? null : (context, shown, _) => SetupPercent(value: shown, size: 34),
           ),
         ),
         const SizedBox(height: 28),

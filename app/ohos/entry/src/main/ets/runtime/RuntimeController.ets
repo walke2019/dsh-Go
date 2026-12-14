@@ -1,4 +1,4 @@
-// 未经 HarmonyOS SDK 编译、未在真机核实。Node 停止的 Linux 证据不替代 OH NAPI 验证。
+// Node-stop Linux tests do not replace real OH NAPI lifecycle verification.
 import hilog from '@ohos.hilog';
 import common from '@ohos.app.ability.common';
 import util from '@ohos.util';
@@ -8,7 +8,8 @@ import preferences from '@ohos.data.preferences';
 import type { HostState, HostEvent, HostOptions, HostLifecycleSnapshot } from 'libdsh_host.so';
 import { loadNativeHost, peekNativeHost, nativeHostState, nativeHostTouched, configureNativeRecovery, NativeRecoveryGate } from './NativeHost';
 import { RuntimeChannelError, RuntimeManifest, RuntimeFile, RuntimeInstaller, RuntimeLogs, RuntimeLogEntry,
-  InstallProgress, validateEnvironment, validateStartOptions, resolveNativeLibraryDir } from './RuntimeCore';
+  InstallProgress, validateEnvironment, validateStartOptions, resolveNativeLibraryDir,
+  migrateLegacyProfilePatch, findThirdPartyBundles, disableThirdPartyBundlesInManifest } from './RuntimeCore';
 import { OhosRuntimeStorage } from './OhosRuntimeStorage';
 import { RuntimeRecovery } from './RuntimeRecovery';
 import { OhosRecoveryStorage } from './OhosRecoveryStorage';
@@ -117,6 +118,7 @@ export class RuntimeController {
   private runningSince: number | null = null;
   private markedHealthy: boolean = false;
   private runMode: string = 'normal';
+  private lkgStorage: OhosLastKnownGoodStorage;
   private lastGood: RuntimeLastKnownGood;
   private bootProfile: LkgBoot | null = null;
   private pinnedProfile: boolean = false;
@@ -161,7 +163,8 @@ export class RuntimeController {
   constructor(context: common.Context) {
     this.context = context;
     this.recovery = new RuntimeRecovery(new OhosRecoveryStorage(context), context.filesDir);
-    this.lastGood = new RuntimeLastKnownGood(new OhosLastKnownGoodStorage(context));
+    this.lkgStorage = new OhosLastKnownGoodStorage(context);
+    this.lastGood = new RuntimeLastKnownGood(this.lkgStorage);
     this.persistedLogs = PersistedRuntimeLog.get(context.filesDir);
     this.lifecycle = new RuntimeLifecycle(new OhosLifecycleTransport(),
       (): string => backgroundComputePermission(context.applicationInfo.accessTokenId),
@@ -673,6 +676,38 @@ export class RuntimeController {
     } finally { this.pending = null; this.startPolling(); this.emitStatus(); }
   }
 
+  async thirdPartyPlugins(): Promise<string[]> {
+    const manifestPath = this.paths.dshHome + '/profiles/web/package.json';
+    try {
+      if (!await this.storage.exists(manifestPath)) return [];
+      return findThirdPartyBundles(await this.storage.readText(manifestPath));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async disableThirdPartyPlugins(): Promise<string[]> {
+    if (this.pending !== null) throw new RuntimeChannelError('ohos_lkg_busy', '运行时操作尚未完成。');
+    if (this.resetRequested || this.recovery.status().resetPending) {
+      throw new RuntimeChannelError('ohos_restart_required', '重置尚未完成，请重新打开应用。');
+    }
+    this.pending = 'restore'; this.startPolling();
+    try {
+      await this.initialize(); this.assertLkgStopped(); await this.lkgPin;
+      if (this.lkgRecovering || this.lastGood.blocked()) {
+        throw new RuntimeChannelError('ohos_lkg_pending', '配置恢复尚未完成，请先完成恢复。');
+      }
+      await this.lkgStorage.assertUnlocked();
+      const manifestPath = this.paths.dshHome + '/profiles/web/package.json';
+      if (!await this.storage.exists(manifestPath)) return [];
+      const result = disableThirdPartyBundlesInManifest(await this.storage.readText(manifestPath));
+      if (!result.changed) return [];
+      await this.storage.writeTextAtomic(manifestPath, result.text);
+      this.logNote('[dsh-app] disabled third-party plugin(s) for recovery: ' + result.disabled.join(', '));
+      return result.disabled;
+    } finally { this.pending = null; this.startPolling(); this.emitStatus(); }
+  }
+
   async install(dropKept: boolean): Promise<void> {
     if (dropKept) throw new RuntimeChannelError('ohos_unsupported', '鸿蒙尚不支持丢弃已暂存的保留项，请先完成恢复。');
     if (this.pending !== null) throw new RuntimeChannelError('install_busy', '运行时正在安装或启动。');
@@ -751,6 +786,7 @@ export class RuntimeController {
       this.traceStart('native host loaded');
       this.bootProfile = null; this.pinnedProfile = false; this.runningSince = null; this.markedHealthy = false;
       if (selectedMode === 'normal') {
+        await this.migrateProfilePatches(dshHome);
         try { this.bootProfile = await this.lastGood.captureBoot(); }
         catch (_) { this.logNote('本次启动配置无法建立可靠恢复快照；正常启动仍将继续。'); }
       }
@@ -776,6 +812,26 @@ export class RuntimeController {
       throw error as Error;
     } finally {
       this.pending = null; this.collect(); this.emitStatus();
+    }
+  }
+
+  private async migrateProfilePatches(dshHome: string): Promise<void> {
+    const targets: string[] = [dshHome + '/profiles/web/cordis.patch.yml', dshHome + '/cordis.patch.yml'];
+    const removed: string[] = [];
+    for (const target of targets) {
+      try {
+        if (!await this.storage.exists(target)) continue;
+        const before = await this.storage.readText(target);
+        const migrated = migrateLegacyProfilePatch(before);
+        if (!migrated.changed) continue;
+        await this.storage.writeTextAtomic(target, migrated.text);
+        for (const key of migrated.removed) removed.push(key);
+      } catch (_) {
+        // Leave startup to DSH rather than aborting if a patch file is unreadable or symlinked.
+      }
+    }
+    if (removed.length > 0) {
+      this.logNote('[dsh-app] migrated deprecated DSH 0.3 config key(s): ' + removed.join(', '));
     }
   }
 
@@ -945,9 +1001,18 @@ export class RuntimeController {
       '- 手机文件通过 App 的系统选择器导入或导出；不能遍历其他应用的数据。\n' +
       '- App 使用 Flutter 原生界面；不要把修改 Harness 网页当作修改 App 界面。\n';
     if (visual) text += '\n## 可视化回复（dsh-ui）\n\n' +
-      '- 适合图表或卡片的真实数据可用 dsh-ui 围栏代码块，内容为单个 JSON 对象；普通对话用文字即可。\n' +
-      '- 已支持的 type 包括 text、metric、chart、compare、steps、callout、options、confirm、stack、row；不知道字段时先查随包 dsh-go-ui 技能，不猜参数。\n' +
-      '- 不在卡片收集密码、密钥或验证码；options/confirm 放在回复末尾，等待用户反馈后再继续。\n';
+      '- 这个 App 能把 ```dsh-ui 围栏里的 JSON 画成原生卡片。只在比文字更清楚时用：比较数值、看趋势或占比、几个关键数字、方案对比、步骤进度、要用户点选；闲聊、单个数字、普通列表都不用。\n' +
+      '- 写法：第一行单独写 ```dsh-ui，下一行起是 JSON，最后一行单独写 ```。直接写在正文里的 JSON 画不出来。\n' +
+      '- 先用一两句话给结论，再放卡片；一条回复最多两张，同一份数据不要文字、表格、图表各写一遍。\n' +
+      '- 围栏里只放一个 JSON 对象，不写注释和尾逗号，不超过 4 KB（交互卡 8 KB）。数据必须真实，估算或示例在 caption 里说明。\n' +
+      '- 根节点用 stack，先写 type、title（交互卡还有 v、data、calc），最后写 children：卡片边写边出。\n' +
+      '- 常用组件：stack / row {children}；text {text}；metric {label, value, tone?: good|warn|bad, caption?}；chart {kind: bar|hbar|line|area|donut, categories, series: [{name?, values}], unit?, caption?}（values 与 categories 等长）；compare {items: [{title, badge?, rows: [[名称, 值]]}]}（2–4 项）；steps {items: [{label, status: done|current|todo|failed}]}；callout {text, tone?: info|good|warn|bad}；options {id, options: [{label, description?}], multi?, freetext?}（≤8 项）；confirm {id, confirmLabel?, cancelLabel?}。\n' +
+      '- 例：\n' +
+      '```dsh-ui\n' +
+      '{"type":"stack","title":"近 4 个月支出","children":[{"type":"metric","label":"月均","value":"¥4,180"},{"type":"chart","kind":"bar","categories":["5月","6月","7月","8月"],"series":[{"values":[3800,4100,4520,4300]}],"unit":"元"}]}\n' +
+      '```\n' +
+      '- 含 options 或 confirm 的卡片放在回复最后，然后结束这一轮；用户的选择会以 "[dsh-ui reply]" 开头的消息发回来。只问一个简单问题时用 ask_user_question。不要用卡片收集密码、密钥或验证码。\n' +
+      '- 要写交互卡（"v":2，滑块、输入、公式）、题目或表单、函数图 plot、计时器 / 倒计时 / 清单、bar/hbar/line/area/donut 以外的图表，或 ```dsh-app 单文件 HTML 小应用（游戏、动画模拟这类 dsh-ui 做不到的）时，先加载 `dsh-go-visual` 技能，照它写。\n';
     await this.storage.writeTextAtomic(path, text);
   }
 }

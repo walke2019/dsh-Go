@@ -18,7 +18,7 @@ Contributions through issues are welcome — bug reports, documentation and tran
 
 ## Report an issue
 
-Use the repository's bug report or feature request template. Include the app version, Android version, host connection type and minimal repeatable steps. Add a screenshot or short recording for interface issues, after reviewing and redacting private information.
+Use the repository's bug report or feature request template. Include the app version, OS platform and version, host connection type and minimal repeatable steps. Add a screenshot or short recording for interface issues, after reviewing and redacting private information.
 
 For credential exposure, unauthorized access or actions, and other security issues, follow [SECURITY.en.md](SECURITY.en.md) for private reporting.
 
@@ -31,6 +31,8 @@ Follow [README.en.md](README.en.md) to prepare the toolchain and runtime. Ordina
 - Plugin SDK: use Node.js 22.19 or later. The SDK is used from `sdk/plugin-kit/` and is not published to npm.
 - HarmonyOS: the public OpenHarmony SDK (API 26) and JDK 17 compile the ArkTS on Linux; Actions builds the Dart code on macOS. See [app/ohos/README.md](app/ohos/README.md).
 
+The bundled runtime uses DSH `0.3.0-rc.1`, with Node.js `24.22.3` on Android. Runtime builds and CI select the lock from `DSH_VERSION` in `runtime/build-runtime.sh`; `runtime/locks/dsh-0.2.1-rc.4/` and `runtime/locks/dsh-0.2.2-rc.1/` remain as baselines for compatibility tests against older hosts.
+
 ## Keep changes focused
 
 Use one PR for one independently reviewable problem. Explain the old behavior, its trigger and the resulting behavior. Keep unrelated renames, formatting and directory moves out of the change.
@@ -39,6 +41,7 @@ Use one PR for one independently reviewable problem. Explain the old behavior, i
 - Add tests that cover behavior changes. For text or layout-only changes, provide relevant checks or screenshots.
 - When changing a client, bridge or plugin protocol, check compatibility and the callers on the other side.
 - Edit generator inputs, then regenerate their outputs.
+- Keep documentation and comments concise: do not commit one-off process logs, progress diaries or per-patch contract docs (record behavioral invariants in regression tests and PR notes); keep code comments focused on why, boundaries and pitfalls rather than restating code, wave tags or stale doc links.
 - For new or adapted third-party content, record the project, version or commit, source files and license. Keep required attribution, license text and modification notices. Check compatibility with the destination directory's license. Moving a file does not change its license.
 
 ## Common checks
@@ -57,11 +60,12 @@ On a PR the Flutter tests run as bundles, one per directory (`app/tool/bundle_te
 
 **UI work on a phone (hot reload):** `tooling/dev-run.sh` installs the debug build over the release build already on the phone, then attaches Flutter, so pressing `r` applies a change within seconds. It uses `adb install -r` and `flutter attach` instead of `flutter run`, because a failed `flutter run` install uninstalls the app first, which erases the phone's data. Animations stutter in debug mode, so use it for layout, sizes and colours, and judge smoothness on a release build. It needs `app/android/key.properties` with the same key as the build on the phone.
 
-**Dart communication packages:**
+**Dart packages:**
 
 ```bash
 (cd packages/dsh_client && dart pub get && dart analyze && dart test)
 (cd packages/dsh_remote && dart pub get && dart analyze && dart test)
+(cd packages/dsh_tavern && dart pub get && dart analyze && dart test)
 ```
 
 **Plugin SDK:**
@@ -91,6 +95,12 @@ python3 app/tool/guide_sync.py --check
 ```bash
 node sdk/plugin-kit/scripts/sync-skill.mjs
 node sdk/plugin-kit/scripts/sync-skill.mjs --check
+```
+
+**Documentation hygiene check:** after editing docs, the architecture map or doc links in code comments, run:
+
+```bash
+python3 tooling/check_docs_hygiene.py
 ```
 
 **HarmonyOS:** after changing `app/ohos/`, run the strict ArkTS compile; after changing `runtime/ohos/`, an engine patch or a HarmonyOS channel, run the full gate (inputs and results are described in [GATES.zh.md](tooling/ohos/GATES.zh.md)). HarmonyOS changes must not change Android's behavior or runtime bytes.

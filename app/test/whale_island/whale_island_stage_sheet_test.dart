@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:dsh_app/feel/feel.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/easter_egg_state.dart';
@@ -15,6 +15,7 @@ import 'package:dsh_app/whale_island/whale_island_dna.dart';
 import 'package:dsh_app/whale_island/whale_island_preview_cache.dart';
 import 'package:dsh_app/ui/whale_island/whale_island_stage_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -201,7 +202,19 @@ void main() {
       await tester.pump();
       expect(commands.last, ('setCamera', 'overview'));
 
-      // Bridge events dispatch cleanly for whale pet (single & combo=3), letter, furniture taps, star unlock.
+      // Disabling haptics must not swallow bridge events.
+      final prefs = Feel.prefs.value;
+      final vibrations = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') vibrations.add(call.arguments);
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        Feel.prefs.value = prefs;
+      });
+      Feel.prefs.value = prefs.copyWith(haptics: false);
       stageEvents.onEvent('whale_pet', 1);
       stageEvents.onEvent('whale_pet', 3);
       stageEvents.onEvent('letter_open', 1);
@@ -219,21 +232,40 @@ void main() {
         ('lamp_toggle', 1),
         ('star_unlocked', 1),
       ]);
+      expect(vibrations, isEmpty);
 
-      // Certificate engraving strip includes GitHub ID and serial number.
+      Feel.prefs.value = prefs.copyWith(haptics: true);
+      stageEvents.onEvent('whale_pet', 1);
+      stageEvents.onEvent('whale_pet', 3);
+      stageEvents.onEvent('letter_open', 1);
+      await tester.pump();
+      expect(
+        vibrations,
+        containsAllInOrder([
+          'HapticFeedbackType.lightImpact',
+          'HapticFeedbackType.mediumImpact',
+          'HapticFeedbackType.selectionClick',
+        ]),
+      );
+
+      // The caption under the room's name: number, handle, days together.
       expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
-      expect(find.textContaining('ID #4242'), findsOneWidget);
+      expect(find.textContaining('第 42 号鲸屿 · @'), findsOneWidget);
       expect(find.byType(GlassSurface), findsWidgets);
       expect(find.byType(BackdropGroup), findsWidgets);
 
-      // Tap Poster shortcut button -> captures 960x960 snapshot and opens collector poster sheet.
+      // Tap the card button -> takes the transparent cut-out and opens the card sheet.
       expect(find.byKey(const ValueKey('whale-island-poster-button')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('whale-island-poster-button')));
       await tester.pumpAndSettle();
       expect(
         commands.any(
           (c) =>
-              c.$1 == 'captureWebP' && c.$2 is Map && (c.$2! as Map)['width'] == 960 && (c.$2! as Map)['height'] == 870,
+              c.$1 == 'captureWebP' &&
+              c.$2 is Map &&
+              (c.$2! as Map)['width'] == 1080 &&
+              (c.$2! as Map)['height'] == 885 &&
+              (c.$2! as Map)['from'] == 'cutout',
         ),
         isTrue,
       );
@@ -748,5 +780,188 @@ void main() {
     expect(find.byKey(const ValueKey('whale-island-dna-tags')), findsNothing);
     expect(find.byKey(const ValueKey('whale-island-poster-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('3D stage pauses on poster sheet (after captureWebP), backgrounding, and TickerMode disabled', (
+    tester,
+  ) async {
+    final commands = <(String, Object?)>[];
+    final controller = WhaleIslandStageController(
+      onCommand: (m, a) => commands.add((m, a)),
+      captureOverride: (_, _) async => _validPngDataUrl,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        starLinkOpenerProvider.overrideWithValue((_) async => true),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        easterEggClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 12)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(easterEggProvider.notifier).ready;
+    container
+        .read(easterEggProvider.notifier)
+        .recordWhaleIslandClaim(
+          const WhaleIslandClaimResult(
+            serialNo: 42,
+            githubId: 4242,
+            handle: 'flyingfish_dev',
+            dna: _claimedDna,
+            dnaHash: 'claimed_hash_42',
+            claimedAt: '2026-12-01T08:00:00Z',
+            totalClaimed: 99,
+          ),
+        );
+
+    final tickerEnabled = ValueNotifier<bool>(true);
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tickerEnabled.dispose();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildDarkTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: tickerEnabled,
+            builder: (_, enabled, child) => TickerMode(enabled: enabled, child: child!),
+            child: WhaleIslandStageSheet(
+              controller: controller,
+              stageBuilder: (_, _, events) => _ReadyStage(events: events),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Opening poster sheet must capture cutout WebP BEFORE pausing 3D stage.
+    commands.clear();
+    await tester.tap(find.byKey(const ValueKey('whale-island-poster-button')));
+    await tester.pumpAndSettle();
+    final captureIdx = commands.indexWhere((c) => c.$1 == 'captureWebP');
+    final pauseIdx = commands.indexWhere((c) => c.$1 == 'setPaused' && c.$2 == true);
+    expect(captureIdx, greaterThanOrEqualTo(0));
+    expect(pauseIdx, greaterThan(captureIdx), reason: 'pause must happen strictly after captureWebP completes');
+
+    // Dismissing poster sheet resumes the 3D stage.
+    await tester.tap(find.byKey(const ValueKey('whale-island-poster-close')));
+    await tester.pumpAndSettle();
+    expect(commands.last, ('setPaused', false));
+
+    // App backgrounding pauses; resuming unpauses.
+    commands.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(commands, [('setPaused', true)]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(commands, [('setPaused', true), ('setPaused', false)]);
+
+    // TickerMode disabled (covered by another route) pauses; re-enabling resumes.
+    commands.clear();
+    tickerEnabled.value = false;
+    await tester.pump();
+    expect(commands, [('setPaused', true)]);
+    tickerEnabled.value = true;
+    await tester.pump();
+    expect(commands, [('setPaused', true), ('setPaused', false)]);
+  });
+
+  testWidgets('pending preview capture awaits setPaused(false) and rapid pause/resume skips stale ops', (
+    tester,
+  ) async {
+    final commands = <(String, Object?)>[];
+    final executedHooks = <bool>[];
+    Completer<void>? pendingHook;
+    final controller = WhaleIslandStageController(
+      onCommand: (m, a) => commands.add((m, a)),
+      captureOverride: (_, _) async => _validPngDataUrl,
+      pauseOverride: (paused) async {
+        executedHooks.add(paused);
+        final blocker = pendingHook;
+        if (blocker != null) {
+          pendingHook = null;
+          await blocker.future;
+        }
+      },
+    );
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        starLinkOpenerProvider.overrideWithValue((_) async => true),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        easterEggClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 12)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(easterEggProvider.notifier).ready;
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildDarkTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: WhaleIslandStageSheet(
+            controller: controller,
+            stageBuilder: (_, _, events) => _ReadyStage(events: events),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // Pause before the 650ms initial preview capture timer fires so capture is deferred.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(commands.where((c) => c.$1 == 'captureWebP'), isEmpty);
+
+    // Block setPaused(false) and verify deferred captureWebP waits until resume finishes.
+    final resumeGate = Completer<void>();
+    pendingHook = resumeGate;
+    commands.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(commands, [('setPaused', false)]);
+    expect(commands.where((c) => c.$1 == 'captureWebP'), isEmpty, reason: 'must wait for setPaused(false)');
+
+    resumeGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(commands.where((c) => c.$1 == 'captureWebP'), hasLength(1));
+
+    // Rapid pause -> resume -> pause while first pause is in flight skips superseded resume hook.
+    executedHooks.clear();
+    final pauseGate = Completer<void>();
+    pendingHook = pauseGate;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    pauseGate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(executedHooks, [true, true], reason: 'superseded intermediate resume must be skipped');
   });
 }
