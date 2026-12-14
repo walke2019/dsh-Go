@@ -7,6 +7,7 @@ import 'package:dsh_app/links/page_links.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/pets/pet_prefs.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
+import 'package:dsh_app/remote/mothership/hybrid_relay_backend.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/relay/webrtc_peer.dart';
 import 'package:dsh_app/remote/secret_store.dart';
@@ -733,7 +734,8 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      return container.read(relayBackendProvider) as DshRemoteRelayBackend;
+      final relay = container.read(relayBackendProvider);
+      return relay is HybridRelayBackend ? relay.dshRemote : relay as DshRemoteRelayBackend;
     }
 
     test('on Android: direct first', () {

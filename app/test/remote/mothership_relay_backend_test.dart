@@ -85,7 +85,7 @@ class _FakeMothershipServer {
 
   Future<void> closeSockets() async {
     for (final socket in List.of(sockets)) {
-      await socket.close(1012, 'session expired');
+      await socket.close(WebSocketStatus.goingAway, 'session expired');
     }
     sockets.clear();
   }
@@ -322,13 +322,15 @@ void main() {
 
     // Retrying must retire the stale client, return false from reconnect, and re-enter.
     final reconnectedFuture = nextStatus(link, (s) => s.isConnected, what: 're-entered -> connected');
+    final nextClientFuture = link.clients.first.timeout(const Duration(seconds: 5));
     link.retry();
     await reconnectedFuture;
+    final secondClient = await nextClientFuture;
 
     expect(server.openCalls, 2);
     expect(server.enterCalls, 2);
     expect(published, hasLength(1));
-    final secondClient = published.single;
+    expect(published.single, same(secondClient));
     expect(secondClient, isNot(same(firstClient)));
     expect(backend.pathOf(firstClient), isNull);
     expect(backend.pathOf(secondClient), RelayPath.relay);
@@ -406,11 +408,14 @@ void main() {
 
     // Calling retry re-executes /open + /__mothership/enter and publishes the new client.
     final reconnectedFuture = nextStatus(link, (s) => s.isConnected, what: '401 retry -> connected');
+    final nextClientFuture = link.clients.first.timeout(const Duration(seconds: 5));
     link.retry();
     await reconnectedFuture;
+    final secondClient = await nextClientFuture;
     expect(server.openCalls, 2);
     expect(server.enterCalls, 2);
     expect(published, hasLength(1));
-    expect(published.single, isNot(same(firstClient)));
+    expect(published.single, same(secondClient));
+    expect(secondClient, isNot(same(firstClient)));
   });
 }

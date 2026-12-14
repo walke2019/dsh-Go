@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'package:dsh_app/remote/link_status.dart';
+import 'package:dsh_app/remote/mothership/hybrid_relay_backend.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/relay/relay_backend.dart';
 import 'package:dsh_app/remote/secret_store.dart';
@@ -446,7 +447,9 @@ void main() {
     test('default backend is dsh_remote: available, signed out with an empty store', () async {
       final c = ProviderContainer(overrides: [secretStoreProvider.overrideWithValue(secrets)]);
       addTearDown(c.dispose);
-      expect(c.read(relayBackendProvider), isA<DshRemoteRelayBackend>());
+      final relay = c.read(relayBackendProvider);
+      expect(relay, isA<HybridRelayBackend>());
+      expect((relay as HybridRelayBackend).dshRemote, isA<DshRemoteRelayBackend>());
       final state = await c.read(relayAccountProvider.future);
       expect(state.available, isTrue);
       expect(state.server, 'dsh.r2049.cn');

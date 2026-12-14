@@ -18,6 +18,10 @@
 ///   replaces the public GitHub accelerator list (empty string = none).
 library;
 
+/// Upstream DSH Go GitHub repository for project links, community feed, share
+/// cards, and star verification.
+const projectRepo = 'ccch1mneyyy/dsh-go';
+
 /// GitHub repository the releases live in.
 const updateRepo = 'walke2019/dsh-Go';
 

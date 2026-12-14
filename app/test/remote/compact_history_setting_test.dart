@@ -1,3 +1,4 @@
+import 'package:dsh_app/remote/mothership/hybrid_relay_backend.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -40,12 +41,13 @@ void main() {
     SharedPreferences.setMockInitialValues({RemoteCompactHistoryController.prefsKey: true});
     final container = ProviderContainer(overrides: [secretStoreProvider.overrideWithValue(MemorySecretStore())]);
     addTearDown(container.dispose);
-    final backend = container.read(relayBackendProvider) as DshRemoteRelayBackend;
+    final relay = container.read(relayBackendProvider);
+    final backend = relay is HybridRelayBackend ? relay.dshRemote : relay as DshRemoteRelayBackend;
     final preference = container.read(remoteCompactHistoryProvider.notifier);
     await preference.ready;
     expect(backend.account.compactHistory, isTrue);
     await preference.set(false);
-    expect(container.read(relayBackendProvider), same(backend));
+    expect(container.read(relayBackendProvider), same(relay));
     expect(backend.account.compactHistory, isFalse);
   });
 }

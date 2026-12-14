@@ -6,6 +6,7 @@ import 'dart:convert';
 
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/remote/mothership/hybrid_relay_backend.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/secret_store.dart' as app_secrets;
 import 'package:dsh_app/runtime/runtime_state.dart';
@@ -220,7 +221,7 @@ class _Fixture {
   final SharedPreferencesStorePlatform previousStore;
   final secrets = _Secrets();
   final servers = <FakeRemoteServer>[];
-  final backends = <DshRemoteRelayBackend>{};
+  final backends = <HybridRelayBackend>{};
   final restored = <remote.RemoteAccount>[];
   late final FakeRemoteServer a;
   late final FakeRemoteServer b;
@@ -270,12 +271,12 @@ class _Fixture {
         relayServerProvider.notifier,
       ) as _ObservedServer;
       // Keep the production provider itself: each origin builds its real
-      // DshRemoteRelayBackend, and its normal dispose callback closes the old.
+      // HybridRelayBackend (wrapping DshRemoteRelayBackend), and its normal dispose callback closes the old.
       final subscription = fixture.container.listen(relayBackendProvider, (
         _,
         next,
       ) {
-        if (next is! DshRemoteRelayBackend) {
+        if (next is! HybridRelayBackend) {
           throw StateError('Expected the production relay backend');
         }
         fixture.backends.add(next);
@@ -299,7 +300,11 @@ class _Fixture {
 
   Future<Map<String, bool>> currentLogin(Uri expected) async {
     final backend = container.read(relayBackendProvider);
-    final real = backend is DshRemoteRelayBackend ? backend : null;
+    final real = switch (backend) {
+      final DshRemoteRelayBackend d => d,
+      final HybridRelayBackend h => h.dshRemote,
+      _ => null,
+    };
     debugPrint('DSH_ORIGIN_STAGE current-user');
     final user = await backend.currentUser();
     final account = remote.RemoteAccount(secrets: secrets, serverUrl: expected);

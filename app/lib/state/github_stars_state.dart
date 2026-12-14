@@ -12,7 +12,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
-import '../update/update_config.dart' show updateRepo;
+import '../update/update_config.dart' show projectRepo;
 import '../whale_island/whale_island_client.dart' show whaleIslandOriginProvider;
 
 /// Null until a count has come.
@@ -33,7 +33,7 @@ class GithubStars extends Notifier<int?> {
     _asked = now;
     final stars =
         await _count(ref.read(whaleIslandOriginProvider).resolve('/api/github/stars'), 'stars') ??
-        await _count(Uri.https('api.github.com', '/repos/$updateRepo'), 'stargazers_count');
+        await _count(Uri.https('api.github.com', '/repos/$projectRepo'), 'stargazers_count');
     if (stars != null && ref.mounted) state = stars;
   }
 
