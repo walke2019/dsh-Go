@@ -24,7 +24,7 @@ jobs:
         with:
           ref: mothership
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Sync upstream main and merge into mothership
         id: sync
@@ -62,14 +62,14 @@ jobs:
       - name: Trigger Mothership APK build
         if: steps.sync.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           gh workflow run mothership-apk.yml --ref mothership
 
       - name: Open conflict issue when auto-merge fails
         if: steps.sync.outputs.conflict == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           gh issue create \
             --title "Upstream sync conflict on $(date -u +%Y-%m-%d)" \
