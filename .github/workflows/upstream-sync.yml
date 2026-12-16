@@ -33,23 +33,25 @@ jobs:
           git config user.name "walke2019"
           git config user.email "walke2009@gmail.com"
 
-          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git
           git fetch upstream main --tags
 
           before_main=$(git rev-parse origin/main)
           upstream_main=$(git rev-parse upstream/main)
 
-          if [ "$before_main" = "$upstream_main" ]; then
+          if [ "$before_main" = "$upstream_main" ] && git merge-base --is-ancestor "$upstream_main" mothership; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Upstream main is already up to date ($upstream_main)."
             exit 0
           fi
 
-          git checkout -B main upstream/main
-          git push origin main
+          if [ "$before_main" != "$upstream_main" ]; then
+            git checkout -B main upstream/main
+            git push origin main
+          fi
 
           git checkout mothership
-          if git merge --no-edit main; then
+          if git merge --no-edit "$upstream_main"; then
             git push origin mothership
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "upstream_sha=$upstream_main" >> "$GITHUB_OUTPUT"
@@ -64,7 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run mothership-apk.yml --ref mothership
+          gh workflow run mothership-apk.yml --repo "${{ github.repository }}" --ref mothership
 
       - name: Open conflict issue when auto-merge fails
         if: steps.sync.outputs.conflict == 'true'
@@ -72,5 +74,6 @@ jobs:
           GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           gh issue create \
+            --repo "${{ github.repository }}" \
             --title "Upstream sync conflict on $(date -u +%Y-%m-%d)" \
             --body "Automatic merge of \`ccch1mneyyy/dsh-Go@main\` into \`mothership\` had conflicts. Please rebase/merge locally and push \`mothership\`."
